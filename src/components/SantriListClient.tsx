@@ -1,0 +1,564 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import JSZip from 'jszip';
+import type { StaffRole } from '@/types/db';
+import { DownloadIcon } from '@/components/Icons';
+
+export interface SantriListItem {
+  id: string;
+  nis: string;
+  nama_lengkap: string;
+  nama_panggilan: string;
+  jenis_kelamin: 'L' | 'P';
+  kelas_aktif_id: string;
+  wali_pamong_id: string | null;
+  tanggal_masuk: string;
+  status: 'aktif' | 'lulus' | 'pindah';
+  pending_nambal: number;
+  alquran_percent: number;
+  wali_nama: string;
+  kelas_label: string;
+}
+
+interface ParsedImportRow {
+  nama_lengkap: string;
+  nama_panggilan: string;
+  jenis_kelamin: string;
+  kelas: string;
+  wali_pamong: string;
+  tanggal_masuk: string;
+  nis: string;
+}
+
+function parseBulkText(raw: string): ParsedImportRow[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return [];
+
+  const result: ParsedImportRow[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const sep = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',';
+    const cols = line.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
+    if (cols.length === 0 || !cols[0]) continue;
+    // Skip header row
+    if (i === 0 && /nama\s*lengkap|^nama$/i.test(cols[0])) continue;
+    result.push({
+      nama_lengkap: cols[0] || '',
+      nama_panggilan: cols[1] || '',
+      jenis_kelamin: cols[2] || 'L',
+      kelas: cols[3] || 'Bacaan',
+      wali_pamong: cols[4] || '',
+      tanggal_masuk: cols[5] || '',
+      nis: cols[6] || ''
+    });
+  }
+  return result;
+}
+
+export function SantriListClient({
+  currentStaffId,
+  currentStaffRole,
+  initialSantri,
+  kelasList,
+  waliList,
+  initialKelasFilter,
+  initialWaliFilter
+}: {
+  currentStaffId: string;
+  currentStaffRole: StaffRole;
+  initialSantri: SantriListItem[];
+  kelasList: Array<{ id: string; label_file: string }>;
+  waliList: Array<{ id: string; nama_singkat: string }>;
+  initialKelasFilter: string;
+  initialWaliFilter: string;
+}) {
+  const router = useRouter();
+  const [search, setSearch] = useState('');
+  const [filterKelas, setFilterKelas] = useState(initialKelasFilter);
+  const [filterWali, setFilterWali] = useState(
+    initialWaliFilter || (currentStaffRole === 'wali_pamong' ? currentStaffId : '')
+  );
+  const [filterGender, setFilterGender] = useState('');
+  const [filterStatus, setFilterStatus] = useState<'aktif' | 'semua'>('aktif');
+
+  // Modals
+  const [showAdd, setShowAdd] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+
+  // Add form state
+  const [addNama, setAddNama] = useState('');
+  const [addPanggilan, setAddPanggilan] = useState('');
+  const [addJk, setAddJk] = useState<'L' | 'P'>('L');
+  const [addKelas, setAddKelas] = useState('bacaan');
+  const [addWali, setAddWali] = useState('');
+  const [addTgl, setAddTgl] = useState('');
+  const [addNis, setAddNis] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Import state
+  const [importRaw, setImportRaw] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
+
+  // Batch ZIP state
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipProgress, setZipProgress] = useState({ done: 0, total: 0 });
+
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'error' } | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowAdd(false);
+        setShowImport(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return initialSantri.filter((s) => {
+      if (filterStatus === 'aktif' && s.status !== 'aktif') return false;
+      if (filterKelas && s.kelas_aktif_id !== filterKelas) return false;
+      if (filterWali && s.wali_pamong_id !== filterWali) return false;
+      if (filterGender && s.jenis_kelamin !== filterGender) return false;
+      if (q) {
+        const hay = `${s.nama_lengkap} ${s.nama_panggilan} ${s.nis} ${s.wali_nama}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [initialSantri, search, filterKelas, filterWali, filterGender, filterStatus]);
+
+  const parsedImport = useMemo(() => parseBulkText(importRaw), [importRaw]);
+
+  function notify(text: string, tone: 'ok' | 'error' = 'ok') {
+    setToast({ text, tone });
+    window.setTimeout(() => setToast(null), 4500);
+  }
+
+  async function handleAddSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!addNama.trim()) {
+      notify('Nama lengkap wajib diisi.', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/santri', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nama_lengkap: addNama,
+          nama_panggilan: addPanggilan,
+          jenis_kelamin: addJk,
+          kelas_aktif_id: addKelas,
+          wali_pamong_id: addWali || null,
+          tanggal_masuk: addTgl,
+          nis: addNis
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error || 'Gagal menambah santri.', 'error');
+        return;
+      }
+      setShowAdd(false);
+      setAddNama('');
+      setAddPanggilan('');
+      setAddTgl('');
+      setAddNis('');
+      notify('Santri baru berhasil ditambahkan.');
+      router.refresh();
+    } catch {
+      notify('Gagal menghubungi server.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setImportRaw(text);
+  }
+
+  async function handleImportSubmit() {
+    if (parsedImport.length === 0) {
+      notify('Belum ada baris data valid untuk diimpor.', 'error');
+      return;
+    }
+    setImportBusy(true);
+    try {
+      const res = await fetch('/api/santri/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows: parsedImport })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error || 'Gagal mengimpor santri.', 'error');
+        return;
+      }
+      setShowImport(false);
+      setImportRaw('');
+      notify(`Import selesai: ${json.inserted} ditambahkan, ${json.updated} diperbarui.`);
+      router.refresh();
+    } catch {
+      notify('Gagal menghubungi server.', 'error');
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function handleBatchZip() {
+    if (filtered.length === 0) {
+      notify('Tidak ada santri pada filter saat ini.', 'error');
+      return;
+    }
+    setZipBusy(true);
+    setZipProgress({ done: 0, total: filtered.length });
+    const zip = new JSZip();
+    const queue = [...filtered];
+    let done = 0;
+    let failed = 0;
+
+    async function worker() {
+      while (queue.length > 0) {
+        const s = queue.shift();
+        if (!s) break;
+        try {
+          const res = await fetch(`/api/pdf/${encodeURIComponent(s.id)}`);
+          if (!res.ok) {
+            failed += 1;
+          } else {
+            const disp = res.headers.get('Content-Disposition') || '';
+            const match = disp.match(/filename="([^"]+)"/);
+            const name = match ? match[1] : `${s.nama_lengkap}.pdf`;
+            const blob = await res.blob();
+            zip.file(name, blob);
+          }
+        } catch {
+          failed += 1;
+        }
+        done += 1;
+        setZipProgress({ done, total: filtered.length });
+      }
+    }
+
+    await Promise.all([worker(), worker()]);
+
+    if (done - failed === 0) {
+      setZipBusy(false);
+      notify('Gagal membuat file PDF batch.', 'error');
+      return;
+    }
+
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(zipBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    const tag = filterKelas || (filterWali ? waliList.find((w) => w.id === filterWali)?.nama_singkat : 'Semua') || 'Semua';
+    a.download = `Rapot_Ponpes_BIG_${tag}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setZipBusy(false);
+    notify(
+      failed > 0
+        ? `ZIP diunduh (${done - failed} berhasil, ${failed} gagal).`
+        : `ZIP berisi ${done} rapot PDF berhasil diunduh.`
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Top Action Bar */}
+      <div className="flex flex-wrap gap-2">
+        {currentStaffRole === 'admin' ? (
+          <>
+            <button type="button" onClick={() => setShowAdd(true)} className="btn-primary">
+              + Tambah Santri
+            </button>
+            <button type="button" onClick={() => setShowImport(true)} className="btn-secondary">
+              Import Massal (CSV / Excel)
+            </button>
+          </>
+        ) : null}
+        <button type="button" disabled={zipBusy || filtered.length === 0} onClick={handleBatchZip} className="btn-secondary">
+          <DownloadIcon size={18} />
+          <span>
+            {zipBusy
+              ? `Membuat ZIP (${zipProgress.done}/${zipProgress.total})...`
+              : `Unduh Batch ZIP (${filtered.length})`}
+          </span>
+        </button>
+      </div>
+
+      {/* Filters */}
+      <section className="card-ledger p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="lg:col-span-2">
+          <label htmlFor="st-search" className="field-label">Cari Santri</label>
+          <input
+            id="st-search"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Nama lengkap, panggilan, atau NIS..."
+            className="field-input"
+          />
+        </div>
+        <div>
+          <label htmlFor="st-kelas" className="field-label">Kelas</label>
+          <select id="st-kelas" value={filterKelas} onChange={(e) => setFilterKelas(e.target.value)} className="field-select">
+            <option value="">Semua Kelas</option>
+            {kelasList.map((k) => (
+              <option key={k.id} value={k.id}>{k.label_file}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="st-wali" className="field-label">Wali Pamong</label>
+          <select id="st-wali" value={filterWali} onChange={(e) => setFilterWali(e.target.value)} className="field-select">
+            <option value="">Semua Wali</option>
+            {waliList.map((w) => (
+              <option key={w.id} value={w.id}>{w.nama_singkat}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="st-jk" className="field-label">L/P &amp; Status</label>
+          <div className="grid grid-cols-2 gap-1.5">
+            <select aria-label="Filter jenis kelamin" value={filterGender} onChange={(e) => setFilterGender(e.target.value)} className="field-select px-2 text-sm">
+              <option value="">Semua</option>
+              <option value="L">L</option>
+              <option value="P">P</option>
+            </select>
+            <select aria-label="Filter status santri" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value as 'aktif' | 'semua')} className="field-select px-2 text-sm">
+              <option value="aktif">Aktif</option>
+              <option value="semua">Semua</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {/* Santri Table */}
+      <section className="card-ledger overflow-hidden">
+        <div className="p-4 border-b border-[var(--border-soft)] flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold m-0">Daftar Santri ({filtered.length})</h2>
+          {filterWali ? (
+            <button type="button" onClick={() => setFilterWali('')} className="text-xs font-semibold text-[var(--green)] underline">
+              Tampilkan semua wali
+            </button>
+          ) : null}
+        </div>
+        {filtered.length === 0 ? (
+          <div className="p-8 text-center text-sm text-[var(--ink-muted)]">
+            Tidak ada santri yang sesuai dengan filter.
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="ledger-table">
+              <thead>
+                <tr>
+                  <th>Nama Santri</th>
+                  <th>Kelas</th>
+                  <th>Wali Pamong</th>
+                  <th>Al-Qur&apos;an</th>
+                  <th>Nambal</th>
+                  <th style={{ textAlign: 'right' }}>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((s) => (
+                  <tr key={s.id}>
+                    <td>
+                      <Link href={`/santri/${s.id}`} className="font-bold text-[var(--ink)] hover:text-[var(--green)] no-underline block">
+                        {s.nama_lengkap}
+                      </Link>
+                      <div className="text-xs text-[var(--ink-muted)]">
+                        Panggilan: {s.nama_panggilan} | {s.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}
+                        {s.nis ? ` | NIS: ${s.nis}` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      <span className="badge-role">{s.kelas_label}</span>
+                    </td>
+                    <td className="text-sm font-medium">{s.wali_nama || '-'}</td>
+                    <td className="text-sm font-semibold">{s.alquran_percent}%</td>
+                    <td>
+                      {s.pending_nambal > 0 ? (
+                        <span className="badge-status status-pulang">{s.pending_nambal} bolong</span>
+                      ) : (
+                        <span className="text-xs text-[var(--ink-muted)]">Aman</span>
+                      )}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="inline-flex gap-1.5">
+                        <Link href={`/santri/${s.id}`} className="btn-secondary min-h-[38px] px-3 text-xs">
+                          Buka
+                        </Link>
+                        <a
+                          href={`/api/pdf/${encodeURIComponent(s.id)}`}
+                          className="btn-primary min-h-[38px] px-3 text-xs"
+                        >
+                          PDF
+                        </a>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Add Santri Modal */}
+      {showAdd ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-santri-title" onClick={() => setShowAdd(false)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <h2 id="add-santri-title" className="text-lg font-bold m-0 mb-4">Tambah Santri Baru</h2>
+            <form onSubmit={handleAddSubmit} className="space-y-3">
+              <div>
+                <label htmlFor="add-nama" className="field-label">Nama Lengkap</label>
+                <input id="add-nama" type="text" required value={addNama} onChange={(e) => setAddNama(e.target.value)} className="field-input" placeholder="Sesuai akta / buku induk" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="add-panggilan" className="field-label">Nama Panggilan (untuk WA)</label>
+                  <input id="add-panggilan" type="text" value={addPanggilan} onChange={(e) => setAddPanggilan(e.target.value)} className="field-input" placeholder="Otomatis dari nama depan jika kosong" />
+                </div>
+                <div>
+                  <label htmlFor="add-jk" className="field-label">Jenis Kelamin</label>
+                  <select id="add-jk" value={addJk} onChange={(e) => setAddJk(e.target.value as 'L' | 'P')} className="field-select">
+                    <option value="L">Laki-laki</option>
+                    <option value="P">Perempuan</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="add-kelas" className="field-label">Kelas Aktif</label>
+                  <select id="add-kelas" value={addKelas} onChange={(e) => setAddKelas(e.target.value)} className="field-select">
+                    {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="add-wali" className="field-label">Wali Pamong</label>
+                  <select id="add-wali" value={addWali} onChange={(e) => setAddWali(e.target.value)} className="field-select">
+                    <option value="">-- Belum ditentukan --</option>
+                    {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="add-tgl" className="field-label">Tanggal Masuk (opsional)</label>
+                  <input id="add-tgl" type="text" value={addTgl} onChange={(e) => setAddTgl(e.target.value)} className="field-input" placeholder="Contoh: 13 Juli 2026" />
+                </div>
+                <div>
+                  <label htmlFor="add-nis" className="field-label">NIS (opsional)</label>
+                  <input id="add-nis" type="text" value={addNis} onChange={(e) => setAddNis(e.target.value)} className="field-input" placeholder="Nomor induk santri" />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button type="button" onClick={() => setShowAdd(false)} className="btn-secondary">Batal</button>
+                <button type="submit" disabled={submitting} className="btn-primary">
+                  {submitting ? 'Menyimpan...' : 'Simpan Santri'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Bulk Import Modal */}
+      {showImport ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="imp-santri-title" onClick={() => setShowImport(false)}>
+          <div className="modal-panel max-w-2xl" onClick={(e) => e.stopPropagation()}>
+            <h2 id="imp-santri-title" className="text-lg font-bold m-0">Import Massal Santri (CSV / Copy-Paste Excel)</h2>
+            <p className="text-xs text-[var(--ink-muted)] mt-1 mb-3">
+              Urutan kolom: <strong>Nama Lengkap, Nama Panggilan, L/P, Kelas, Wali Pamong, Tgl Masuk, NIS</strong>. Bisa copy-paste langsung dari Google Sheets / Excel.
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="imp-file" className="field-label">Upload file CSV (opsional)</label>
+                <input id="imp-file" type="file" accept=".csv,.tsv,.txt" onChange={handleCsvFile} className="field-input py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="imp-raw" className="field-label">Atau tempel baris data di sini</label>
+                <textarea
+                  id="imp-raw"
+                  rows={6}
+                  value={importRaw}
+                  onChange={(e) => setImportRaw(e.target.value)}
+                  placeholder={'Nama Lengkap, Panggilan, L/P, Kelas, Wali Pamong, Tanggal Masuk, NIS\nMuhammad Ali, Ali, L, Cepatan, Yuftah, 13 Juli 2026, '}
+                  className="field-textarea text-xs"
+                  style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}
+                />
+              </div>
+
+              {parsedImport.length > 0 ? (
+                <div className="border border-[var(--border-soft)] rounded-[6px] overflow-hidden">
+                  <div className="px-3 py-2 bg-[var(--surface-subtle)] text-xs font-bold">
+                    Preview: {parsedImport.length} baris siap diimpor
+                  </div>
+                  <div className="table-scroll max-h-48">
+                    <table className="ledger-table text-xs">
+                      <thead>
+                        <tr>
+                          <th>Nama Lengkap</th>
+                          <th>Panggilan</th>
+                          <th>L/P</th>
+                          <th>Kelas</th>
+                          <th>Wali</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {parsedImport.slice(0, 15).map((r, i) => (
+                          <tr key={i}>
+                            <td>{r.nama_lengkap}</td>
+                            <td>{r.nama_panggilan || '(otomatis)'}</td>
+                            <td>{r.jenis_kelamin}</td>
+                            <td>{r.kelas}</td>
+                            <td>{r.wali_pamong || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowImport(false)} className="btn-secondary">Batal</button>
+                <button type="button" disabled={importBusy || parsedImport.length === 0} onClick={handleImportSubmit} className="btn-primary">
+                  {importBusy ? 'Mengimpor...' : `Import ${parsedImport.length} Santri`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {toast ? (
+        <div role="status" className="toast-banner" data-tone={toast.tone}>
+          <span>{toast.text}</span>
+          <button type="button" onClick={() => setToast(null)} className="text-white underline text-xs font-semibold shrink-0">
+            Tutup
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

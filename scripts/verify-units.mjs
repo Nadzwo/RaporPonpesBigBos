@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import {
+  computeEffectivePages,
+  formatPageSet,
+  isRangeComplete,
+  parsePageRange
+} from '../src/lib/range-parser.ts';
+import { buildWaReport } from '../src/lib/wa-template.ts';
+import { buildPdfFilename } from '../src/lib/filename.ts';
+
+// 1. range-parser tests
+const s1 = parsePageRange('1-10 !4,6', 20);
+assert.equal(s1.size, 8);
+assert.equal(s1.has(4), false);
+assert.equal(s1.has(6), false);
+assert.equal(formatPageSet(s1, 20), '1-3, 5, 7-10');
+
+const s2 = parsePageRange('ALL', 50);
+assert.equal(s2.size, 50);
+assert.equal(formatPageSet(s2, 50), 'ALL');
+
+const s3 = parsePageRange('606,! 1-81', 606);
+assert.equal(s3.size, 606 - 81);
+assert.equal(s3.has(81), false);
+assert.equal(s3.has(82), true);
+assert.equal(isRangeComplete(s3, 361, 606), true);
+
+const eff = computeEffectivePages({
+  maxPages: 100,
+  manualExpr: '1-10',
+  attendedRanges: ['11-15', '18-20'],
+  completedNambalRanges: ['16-17'],
+  excludeExpr: '5'
+});
+assert.equal(eff.pages.size, 19);
+assert.equal(eff.pages.has(5), false);
+assert.equal(eff.pages.has(16), true);
+assert.equal(eff.formatted, '1-4, 6-20');
+
+// 2. wa-template test matching Ponpes BIG sample format
+const wa = buildWaReport({
+  tanggal: '2026-12-21',
+  sesiWaktu: 'Subuh',
+  jenisNama: 'Pengajian Makna',
+  labelWaPrefix: 'Update Materi',
+  cakupan: 'per_kelas',
+  kelasLabel: 'Cepatan',
+  kitabNama: 'K. Khutbah',
+  halamanExpr: '45-47',
+  participants: [
+    { id: '1', nama_panggilan: 'Khaila', nama_lengkap: 'Khaila A', jenis_kelamin: 'P', status: 'alfa' },
+    { id: '2', nama_panggilan: 'Dita', nama_lengkap: 'Dita B', jenis_kelamin: 'P', status: 'pulang' },
+    { id: '3', nama_panggilan: 'Fanny', nama_lengkap: 'Fanny C', jenis_kelamin: 'P', status: 'sakit' },
+    { id: '4', nama_panggilan: 'Dhio', nama_lengkap: 'Dhio D', jenis_kelamin: 'L', status: 'izin' },
+    { id: '5', nama_panggilan: 'Ali', nama_lengkap: 'Ali E', jenis_kelamin: 'L', status: 'hadir' }
+  ]
+});
+assert.match(wa, /Senin Subuh, 21 Desember 2026/);
+assert.match(wa, /Update Materi Kelas Cepatan/);
+assert.match(wa, /Materi : K\. Khutbah Hal : 45-47/);
+assert.match(wa, /Jumlah : 5/);
+assert.match(wa, /Laki-laki : 2/);
+assert.match(wa, /Perempuan : 3/);
+assert.match(wa, /Kurang : 4/);
+assert.match(wa, /Hadir : 1/);
+assert.match(wa, /Alfa : 1\n- Khaila/);
+assert.match(wa, /Pulang : 1\n- Dita/);
+assert.match(wa, /Sakit : 1\n- Fanny/);
+assert.match(wa, /Izin : 1\n- Dhio/);
+assert.match(wa, /الحمدلله جزاكم الله خيرا 🙏/);
+
+// 3. filename test
+const fn = buildPdfFilename({
+  waliName: 'Ust. Ahmad',
+  namaSantri: 'AISYAH SYARIFAH HIDAYATI',
+  kelasLabel: 'cepatan'
+});
+assert.equal(fn, 'Ust_Ahmad_AISYAH_SYARIFAH_HIDAYATI_Cepatan.pdf');
+
+console.log('ALL UNIT TESTS PASSED!');
