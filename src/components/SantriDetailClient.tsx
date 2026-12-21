@@ -11,8 +11,6 @@ import { DownloadIcon } from '@/components/Icons';
 
 type DetailTab = 'biodata' | 'nilai' | 'makna' | 'nambal';
 
-const KELAS_ORDER = ['bacaan', 'pegon', 'lambatan', 'cepatan'];
-
 export interface SantriNambalItem {
   id: string;
   kitab_id: string;
@@ -101,9 +99,13 @@ export function SantriDetailClient({
     }
   }
 
+  const kelasOrder = data.kurikulum.kelas.map((k) => k.id);
+  const getKelasLabel = (kelasId: string) =>
+    data.kurikulum.kelas.find((k) => k.id === kelasId)?.labelFile || kelasId;
+
   async function handleNaikKelas() {
-    const idx = KELAS_ORDER.indexOf(profile.kelas_aktif_id);
-    const next = KELAS_ORDER[idx + 1];
+    const idx = kelasOrder.indexOf(profile.kelas_aktif_id);
+    const next = kelasOrder[idx + 1];
     if (!next) return;
     setSaving(true);
     try {
@@ -115,7 +117,7 @@ export function SantriDetailClient({
       const json = await res.json();
       if (!res.ok) return notify(json.error || 'Gagal menaikkan kelas.', 'error');
       setProfile((p) => ({ ...p, kelas_aktif_id: next }));
-      notify(`Santri berhasil naik ke kelas ${next.toUpperCase()}. Riwayat kelas sebelumnya tetap tersimpan.`);
+      notify(`Santri berhasil naik ke kelas ${getKelasLabel(next)}. Riwayat kelas sebelumnya tetap tersimpan.`);
       router.refresh();
     } finally {
       setSaving(false);
@@ -281,7 +283,8 @@ export function SantriDetailClient({
     router.refresh();
   }
 
-  const nextKelasId = KELAS_ORDER[KELAS_ORDER.indexOf(profile.kelas_aktif_id) + 1];
+  const nextKelasIdx = kelasOrder.indexOf(profile.kelas_aktif_id);
+  const nextKelasId = nextKelasIdx >= 0 ? kelasOrder[nextKelasIdx + 1] : undefined;
 
   return (
     <div className="space-y-5">
@@ -294,7 +297,8 @@ export function SantriDetailClient({
           <h1 className="page-title mt-1">{profile.nama_lengkap}</h1>
           <p className="page-subtitle">
             Panggilan: {profile.nama_panggilan} | Kelas Aktif:{' '}
-            <strong className="uppercase">{profile.kelas_aktif_id}</strong> | Wali:{' '}
+            <strong>{getKelasLabel(profile.kelas_aktif_id)}</strong>
+            {bio.kelasSekolah ? ` (Kls ${bio.kelasSekolah})` : ''} | Wali:{' '}
             <strong>{data.santri.waliPamong || '-'}</strong>
           </p>
         </div>
@@ -319,7 +323,7 @@ export function SantriDetailClient({
       <div role="tablist" aria-label="Detail santri" className="flex flex-wrap gap-2 border-b border-[var(--border-soft)] pb-2">
         {[
           { key: 'biodata' as DetailTab, label: 'Biodata & Naik Kelas' },
-          { key: 'nilai' as DetailTab, label: 'Nilai & Absensi 4 Kelas' },
+          { key: 'nilai' as DetailTab, label: 'Nilai & Absensi per Kelas' },
           { key: 'makna' as DetailTab, label: 'Pantau Makna Interaktif' },
           { key: 'nambal' as DetailTab, label: `Tanggungan Nambal (${nambalRows.filter((n) => n.status === 'belum').length})` }
         ].map((t) => (
@@ -347,7 +351,7 @@ export function SantriDetailClient({
             <h2 className="text-lg font-bold m-0">Identitas &amp; Biodata Santri</h2>
             {canEdit && nextKelasId ? (
               <button type="button" disabled={saving} onClick={handleNaikKelas} className="btn-secondary text-sm">
-                Naikkan ke Kelas {nextKelasId.toUpperCase()}
+                Naikkan ke Kelas {getKelasLabel(nextKelasId)}
               </button>
             ) : null}
           </div>
@@ -371,6 +375,16 @@ export function SantriDetailClient({
                 <option value="L">Laki-laki</option>
                 <option value="P">Perempuan</option>
               </select>
+            </div>
+            <div>
+              <label htmlFor="bd-kelas" className="field-label">Kelas Aktif</label>
+              <select id="bd-kelas" disabled={!canEdit} value={profile.kelas_aktif_id} onChange={(e) => setProfile({ ...profile, kelas_aktif_id: e.target.value })} className="field-select">
+                {data.kurikulum.kelas.map((k) => <option key={k.id} value={k.id}>{k.labelFile}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="bd-kls-sekolah" className="field-label">Kelas Sekolah</label>
+              <input id="bd-kls-sekolah" disabled={!canEdit} value={bio.kelasSekolah || ''} onChange={(e) => setBio({ ...bio, kelasSekolah: e.target.value })} className="field-input" placeholder="Mis. 7, 8, 9, 10, 11, 12" />
             </div>
             <div>
               <label htmlFor="bd-wali" className="field-label">Wali Pamong</label>
@@ -435,7 +449,7 @@ export function SantriDetailClient({
         </form>
       ) : null}
 
-      {/* Tab 2: Nilai & Absensi 4 Kelas */}
+      {/* Tab 2: Nilai & Absensi per Kelas */}
       {tab === 'nilai' && activeKelasDef ? (
         <div className="space-y-5">
           <div className="flex flex-wrap gap-2">
