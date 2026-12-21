@@ -1,21 +1,38 @@
+import { cache } from 'react';
 import { createClient } from '@/lib/supabase/server';
 import type { StaffMember } from '@/types/db';
-import type { User } from '@supabase/supabase-js';
+
+export interface AuthUserSummary {
+  id: string;
+  email?: string;
+}
 
 export interface AuthContext {
-  user: User | null;
+  user: AuthUserSummary | null;
   staff: StaffMember | null;
 }
 
-export async function getCurrentStaff(): Promise<AuthContext> {
+export const getCurrentStaff = cache(async (): Promise<AuthContext> => {
   const supabase = await createClient();
-  const {
-    data: { user },
-    error: userError
-  } = await supabase.auth.getUser();
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
 
-  if (userError || !user) {
+  if (claimsError || !claimsData?.claims?.sub) {
     return { user: null, staff: null };
+  }
+
+  const userId = String(claimsData.claims.sub);
+  const email = typeof claimsData.claims.email === 'string' ? claimsData.claims.email : undefined;
+  const user: AuthUserSummary = { id: userId, email };
+
+  const { data: existingStaff } = await supabase
+    .from('staff')
+    .select('*')
+    .eq('auth_user_id', userId)
+    .eq('aktif', true)
+    .maybeSingle();
+
+  if (existingStaff) {
+    return { user, staff: existingStaff as StaffMember };
   }
 
   const { data: claimed, error: claimError } = await supabase.rpc('claim_staff_profile');
@@ -29,4 +46,4 @@ export async function getCurrentStaff(): Promise<AuthContext> {
   }
 
   return { user, staff: claimed as StaffMember };
-}
+});

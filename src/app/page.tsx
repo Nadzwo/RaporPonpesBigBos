@@ -44,7 +44,8 @@ export default async function DashboardPage() {
     supabase
       .from('tanggungan_nambal')
       .select(
-        'id, halaman_expr, alasan_absen, santri(id, nama_lengkap, nama_panggilan, kelas_aktif_id, wali_pamong_id), kurikulum_kitab(nama), sesi_pengajian(tanggal, sesi_waktu)'
+        'id, halaman_expr, alasan_absen, santri(id, nama_lengkap, nama_panggilan, kelas_aktif_id, wali_pamong_id), kurikulum_kitab(nama), sesi_pengajian(tanggal, sesi_waktu)',
+        { count: 'exact' }
       )
       .eq('status', 'belum')
       .order('created_at', { ascending: false })
@@ -80,10 +81,7 @@ export default async function DashboardPage() {
     sesi_pengajian: { tanggal: string; sesi_waktu: string } | null;
   }>;
 
-  const { count: totalPendingNambal } = await supabase
-    .from('tanggungan_nambal')
-    .select('id', { count: 'exact', head: true })
-    .eq('status', 'belum');
+  const totalPendingNambal = nambalPendingRes.count ?? pendingNambal.length;
 
   const kelasCounts = kelasList.map((k) => ({
     ...k,
