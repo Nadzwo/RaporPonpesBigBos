@@ -35,10 +35,10 @@ export function PendingApproval({ email }: { email: string }) {
           height={64}
           className="w-16 h-16 object-contain mb-4"
         />
-        <h1 className="page-title">Akun Belum Terdaftar</h1>
+        <h1 className="page-title">Akses Akun Dinonaktifkan</h1>
         <p className="mt-3 text-sm text-[var(--ink-muted)] leading-relaxed">
-          Anda berhasil login dengan Google, tetapi alamat email berikut belum didaftarkan oleh
-          Admin pada daftar Guru atau Wali Pamong Ponpes BIG.
+          Akun Google Anda sedang dinonaktifkan oleh Admin Ponpes BIG. Hubungi Admin pondok jika
+          akun ini perlu diaktifkan kembali.
         </p>
 
         <div className="mt-4 p-3 rounded-[6px] bg-[var(--surface-subtle)] border border-[var(--border-soft)] flex items-center justify-between gap-2">
@@ -54,8 +54,7 @@ export function PendingApproval({ email }: { email: string }) {
         </div>
 
         <p className="mt-3 text-xs text-[var(--ink-muted)]">
-          Kirimkan email di atas kepada Admin pondok agar dapat diaktifkan melalui menu Pengaturan
-          Tim.
+          Jika Anda menggunakan akun Google lain, silakan keluar lalu login dengan akun yang aktif.
         </p>
 
         <div className="mt-6 flex gap-3">

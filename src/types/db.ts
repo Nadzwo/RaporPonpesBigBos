@@ -38,6 +38,7 @@ export interface StaffMember {
   ttd_data_url: string;
   no_wa: string;
   aktif: boolean;
+  onboarding_done: boolean;
 }
 
 export interface KurikulumKelas {

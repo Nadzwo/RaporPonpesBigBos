@@ -18,9 +18,14 @@ export async function GET(request: Request) {
     return NextResponse.redirect(`${origin}/login?error=oauth_failed`);
   }
 
-  const { error: claimError } = await supabase.rpc('claim_staff_profile');
+  const { data: claimed, error: claimError } = await supabase.rpc('claim_staff_profile');
   if (claimError) {
     console.error('claim_staff_profile callback error:', claimError.message);
+  }
+
+  const claimedStaff = claimed as { id?: string; role?: string; onboarding_done?: boolean } | null;
+  if (claimedStaff?.id && claimedStaff.role !== 'admin' && !claimedStaff.onboarding_done) {
+    return NextResponse.redirect(`${origin}/onboarding`);
   }
 
   return NextResponse.redirect(`${origin}${safeNext}`);

@@ -127,7 +127,11 @@ export function SantriListClient({
     return initialSantri.filter((s) => {
       if (filterStatus === 'aktif' && s.status !== 'aktif') return false;
       if (filterKelas && s.kelas_aktif_id !== filterKelas) return false;
-      if (filterWali && s.wali_pamong_id !== filterWali) return false;
+      if (filterWali === '__unassigned__') {
+        if (s.wali_pamong_id) return false;
+      } else if (filterWali && s.wali_pamong_id !== filterWali) {
+        return false;
+      }
       if (filterGender && s.jenis_kelamin !== filterGender) return false;
       if (q) {
         const hay = `${s.nama_lengkap} ${s.nama_panggilan} ${s.nis} ${s.wali_nama}`.toLowerCase();
@@ -294,6 +298,9 @@ export function SantriListClient({
             </button>
           </>
         ) : null}
+        <Link href="/onboarding" className="btn-secondary">
+          Atur Santri Binaan
+        </Link>
         <button type="button" disabled={zipBusy || filtered.length === 0} onClick={handleBatchZip} className="btn-secondary">
           <DownloadIcon size={18} />
           <span>
@@ -330,6 +337,7 @@ export function SantriListClient({
           <label htmlFor="st-wali" className="field-label">Wali Pamong</label>
           <select id="st-wali" value={filterWali} onChange={(e) => setFilterWali(e.target.value)} className="field-select">
             <option value="">Semua Wali</option>
+            <option value="__unassigned__">Belum punya wali</option>
             {waliList.map((w) => (
               <option key={w.id} value={w.id}>{w.nama_singkat}</option>
             ))}

@@ -66,3 +66,36 @@ export async function PUT(request: Request) {
   }
   return NextResponse.json({ data });
 }
+
+export async function DELETE(request: Request) {
+  const { staff } = await getCurrentStaff();
+  if (!staff || staff.role !== 'admin') {
+    return NextResponse.json({ error: 'Hanya Admin yang dapat menghapus akun tim.' }, { status: 403 });
+  }
+
+  const { searchParams } = new URL(request.url);
+  let id = String(searchParams.get('id') || '').trim();
+  if (!id) {
+    try {
+      const body = await request.json();
+      id = String(body.id || '').trim();
+    } catch {
+      id = '';
+    }
+  }
+
+  if (!id) {
+    return NextResponse.json({ error: 'ID staff wajib diisi.' }, { status: 400 });
+  }
+  if (id === staff.id) {
+    return NextResponse.json({ error: 'Anda tidak dapat menghapus akun Admin Anda sendiri.' }, { status: 400 });
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.from('staff').delete().eq('id', id);
+  if (error) {
+    console.error('DELETE /api/staff error:', error.message);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+  return NextResponse.json({ ok: true });
+}

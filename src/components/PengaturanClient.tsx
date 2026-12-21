@@ -167,6 +167,22 @@ export function PengaturanClient({
     notify(`Data ${st.nama_singkat} diperbarui.`);
   }
 
+  async function handleDeleteStaff(st: StaffMember) {
+    if (st.id === currentStaff.id) return;
+    const confirmed = window.confirm(
+      `Hapus akun ${st.nama_singkat}? Santri binaan di bawah wali ini akan berubah menjadi belum punya wali.`
+    );
+    if (!confirmed) return;
+    const res = await fetch(`/api/staff?id=${encodeURIComponent(st.id)}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json();
+    if (!res.ok) return notify(json.error || 'Gagal menghapus akun tim.', 'error');
+    setStaffRows((prev) => prev.filter((r) => r.id !== st.id));
+    notify(`Akun ${st.nama_singkat} telah dihapus.`);
+    router.refresh();
+  }
+
   // ----- Admin: Settings state -----
   const [ponpesForm, setPonpesForm] = useState(settings);
   const [sesiDraft, setSesiDraft] = useState<PresetSesiWaktu[]>(settings.preset_sesi_waktu || []);
@@ -374,16 +390,19 @@ export function PengaturanClient({
           <section className="card-ledger overflow-hidden">
             <div className="p-4 border-b border-[var(--border-soft)]">
               <h2 className="text-base font-bold m-0">Daftar Tim &amp; Email Login Google ({staffRows.length})</h2>
+              <p className="text-xs text-[var(--ink-muted)] m-0 mt-1">
+                Wali pamong baru otomatis masuk ke daftar ini saat pertama kali login dengan Google. Admin cukup mengatur peran, menonaktifkan, atau menghapus akun di sini.
+              </p>
             </div>
             <div className="table-scroll">
               <table className="ledger-table">
                 <thead>
                   <tr>
                     <th>Nama</th>
-                    <th>Email Google (Whitelist)</th>
+                    <th>Email Google</th>
                     <th>Peran</th>
                     <th>TTD</th>
-                    <th>Status</th>
+                    <th>Aksi Akun</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -426,13 +445,26 @@ export function PengaturanClient({
                         )}
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateStaff(st, { aktif: !st.aktif })}
-                          className={st.aktif ? 'btn-secondary min-h-[36px] text-xs px-3' : 'btn-danger min-h-[36px] text-xs px-3'}
-                        >
-                          {st.aktif ? 'Aktif' : 'Nonaktif'}
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={st.id === currentStaff.id}
+                            onClick={() => handleUpdateStaff(st, { aktif: !st.aktif })}
+                            aria-label={`${st.aktif ? 'Nonaktifkan' : 'Aktifkan'} akun ${st.nama_singkat}`}
+                            className={st.aktif ? 'btn-secondary min-h-[36px] text-xs px-3' : 'btn-primary min-h-[36px] text-xs px-3'}
+                          >
+                            {st.aktif ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={st.id === currentStaff.id}
+                            onClick={() => handleDeleteStaff(st)}
+                            aria-label={`Hapus akun ${st.nama_singkat}`}
+                            className="btn-danger min-h-[36px] text-xs px-3"
+                          >
+                            Hapus
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

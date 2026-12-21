@@ -59,8 +59,8 @@ export default async function LoginPage({
         <LoginButton nextPath={params.next || '/'} />
 
         <p className="mt-5 text-xs text-center text-[var(--ink-muted)] leading-relaxed">
-          Khusus pengurus, guru, dan wali pamong terdaftar. Gunakan akun Google yang sudah
-          diizinkan oleh Admin pondok.
+          Masuk langsung dengan akun Google Anda. Wali pamong baru dapat langsung login dan
+          memilih santri binaannya.
         </p>
       </main>
     </div>
