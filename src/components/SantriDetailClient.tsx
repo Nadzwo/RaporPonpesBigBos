@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { computeEffectivePages, evaluateKhatamStatus, formatPageSet, getDefaultPreviousClassNilai, isAutoPantauMaknaMateri, parsePageRange } from '@/lib/range-parser';
@@ -22,7 +22,7 @@ export interface SantriNambalItem {
 }
 
 export function SantriDetailClient({
-  currentStaffRole: _currentStaffRole,
+  currentStaffRole,
   currentStaffId: _currentStaffId,
   data,
   waliList,
@@ -52,7 +52,6 @@ export function SantriDetailClient({
 }) {
   const router = useRouter();
   const canEdit = true;
-  void _currentStaffRole;
   void _currentStaffId;
 
   const [tab, setTab] = useState<DetailTab>('biodata');
@@ -399,6 +398,39 @@ export function SantriDetailClient({
 
   const nextKelasIdx = kelasOrder.indexOf(profile.kelas_aktif_id);
   const nextKelasId = nextKelasIdx >= 0 ? kelasOrder[nextKelasIdx + 1] : undefined;
+  const isAdmin = currentStaffRole === 'admin';
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleting) {
+        setShowDeleteModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [deleting]);
+
+  async function handleDeleteSantri() {
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/santri/${encodeURIComponent(profile.id)}`, {
+        method: 'DELETE'
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error || 'Gagal menghapus santri.', 'error');
+        return;
+      }
+      router.push('/santri');
+      router.refresh();
+    } catch {
+      notify('Gagal menghubungi server.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -554,10 +586,20 @@ export function SantriDetailClient({
           </div>
 
           {canEdit ? (
-            <div>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <button type="submit" disabled={saving} className="btn-primary">
                 {saving ? 'Menyimpan...' : 'Simpan Biodata'}
               </button>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  disabled={saving || deleting}
+                  onClick={() => setShowDeleteModal(true)}
+                  className="btn-danger"
+                >
+                  Hapus Santri
+                </button>
+              ) : null}
             </div>
           ) : null}
         </form>
@@ -1065,6 +1107,31 @@ export function SantriDetailClient({
             </div>
           )}
         </section>
+      ) : null}
+
+      {showDeleteModal ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="detail-del-title"
+          onClick={() => { if (!deleting) setShowDeleteModal(false); }}
+        >
+          <div className="modal-panel max-w-md" onClick={(e) => e.stopPropagation()}>
+            <h2 id="detail-del-title" className="text-lg font-bold m-0 mb-2">Hapus Santri Permanen?</h2>
+            <p className="text-sm text-[var(--ink-muted)] m-0 mb-4 leading-relaxed">
+              Anda akan menghapus <strong>{profile.nama_lengkap}</strong>. Seluruh data nilai, progres Pantau Makna, absensi, dan tanggungan nambal santri ini akan ikut terhapus permanen dan tidak bisa dikembalikan.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={deleting} onClick={() => setShowDeleteModal(false)} className="btn-secondary">
+                Batal
+              </button>
+              <button type="button" disabled={deleting} onClick={handleDeleteSantri} className="btn-danger">
+                {deleting ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {toast ? (

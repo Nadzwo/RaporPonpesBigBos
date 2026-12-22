@@ -80,6 +80,12 @@ export function SantriListClient({
   initialWaliFilter: string;
 }) {
   const router = useRouter();
+  const isAdmin = currentStaffRole === 'admin';
+  const [santriRows, setSantriRows] = useState<SantriListItem[]>(initialSantri);
+  useEffect(() => {
+    setSantriRows(initialSantri);
+  }, [initialSantri]);
+
   const [search, setSearch] = useState('');
   const [filterKelas, setFilterKelas] = useState(initialKelasFilter);
   const [filterWali, setFilterWali] = useState(
@@ -93,6 +99,20 @@ export function SantriListClient({
   // Modals
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [editingSantri, setEditingSantri] = useState<SantriListItem | null>(null);
+  const [editForm, setEditForm] = useState({
+    nama_lengkap: '',
+    nama_panggilan: '',
+    jenis_kelamin: 'L' as 'L' | 'P',
+    kelas_aktif_id: 'bacaan',
+    wali_pamong_id: '',
+    tanggal_masuk: '',
+    nis: '',
+    status: 'aktif' as 'aktif' | 'lulus' | 'pindah'
+  });
+  const [editBusy, setEditBusy] = useState(false);
+  const [deletingSantri, setDeletingSantri] = useState<SantriListItem | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   // Add form state
   const [addNama, setAddNama] = useState('');
@@ -121,15 +141,17 @@ export function SantriListClient({
       if (e.key === 'Escape') {
         setShowAdd(false);
         setShowImport(false);
+        if (!editBusy) setEditingSantri(null);
+        if (!deleteBusy) setDeletingSantri(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [editBusy, deleteBusy]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return initialSantri.filter((s) => {
+    return santriRows.filter((s) => {
       if (filterStatus === 'aktif' && s.status !== 'aktif') return false;
       if (filterKelas && s.kelas_aktif_id !== filterKelas) return false;
       if (filterWali === '__unassigned__') {
@@ -144,7 +166,7 @@ export function SantriListClient({
       }
       return true;
     });
-  }, [initialSantri, search, filterKelas, filterWali, filterGender, filterStatus]);
+  }, [santriRows, search, filterKelas, filterWali, filterGender, filterStatus]);
 
   useEffect(() => {
     setPage(1);
@@ -201,6 +223,105 @@ export function SantriListClient({
       notify('Gagal menghubungi server.', 'error');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function openEditModal(s: SantriListItem) {
+    setEditingSantri(s);
+    setEditForm({
+      nama_lengkap: s.nama_lengkap,
+      nama_panggilan: s.nama_panggilan,
+      jenis_kelamin: s.jenis_kelamin,
+      kelas_aktif_id: s.kelas_aktif_id,
+      wali_pamong_id: s.wali_pamong_id || '',
+      tanggal_masuk: s.tanggal_masuk || '',
+      nis: s.nis || '',
+      status: s.status
+    });
+  }
+
+  async function handleEditSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingSantri) return;
+    if (!editForm.nama_lengkap.trim()) {
+      notify('Nama lengkap wajib diisi.', 'error');
+      return;
+    }
+    setEditBusy(true);
+    try {
+      const res = await fetch(`/api/santri/${encodeURIComponent(editingSantri.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          santri: {
+            nama_lengkap: editForm.nama_lengkap,
+            nama_panggilan: editForm.nama_panggilan,
+            jenis_kelamin: editForm.jenis_kelamin,
+            kelas_aktif_id: editForm.kelas_aktif_id,
+            wali_pamong_id: editForm.wali_pamong_id || null,
+            tanggal_masuk: editForm.tanggal_masuk,
+            nis: editForm.nis,
+            status: editForm.status
+          }
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error || 'Gagal memperbarui data santri.', 'error');
+        return;
+      }
+      const nextKelasLabel = kelasList.find((k) => k.id === editForm.kelas_aktif_id)?.label_file || editForm.kelas_aktif_id;
+      const nextWaliNama = editForm.wali_pamong_id
+        ? waliList.find((w) => w.id === editForm.wali_pamong_id)?.nama_singkat || ''
+        : '';
+      setSantriRows((prev) =>
+        prev.map((row) =>
+          row.id === editingSantri.id
+            ? {
+                ...row,
+                nama_lengkap: editForm.nama_lengkap.trim(),
+                nama_panggilan: editForm.nama_panggilan.trim() || row.nama_panggilan,
+                jenis_kelamin: editForm.jenis_kelamin,
+                kelas_aktif_id: editForm.kelas_aktif_id,
+                kelas_label: nextKelasLabel,
+                wali_pamong_id: editForm.wali_pamong_id || null,
+                wali_nama: nextWaliNama,
+                tanggal_masuk: editForm.tanggal_masuk.trim(),
+                nis: editForm.nis.trim(),
+                status: editForm.status
+              }
+            : row
+        )
+      );
+      setEditingSantri(null);
+      notify('Data santri berhasil diperbarui.');
+      router.refresh();
+    } catch {
+      notify('Gagal menghubungi server.', 'error');
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function handleDeleteSantri(s: SantriListItem) {
+    setDeleteBusy(true);
+    try {
+      const res = await fetch(`/api/santri/${encodeURIComponent(s.id)}`, {
+        method: 'DELETE'
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error || 'Gagal menghapus santri.', 'error');
+        return;
+      }
+      setSantriRows((prev) => prev.filter((row) => row.id !== s.id));
+      setDeletingSantri(null);
+      notify(`Santri ${s.nama_lengkap} berhasil dihapus.`);
+      router.refresh();
+    } catch {
+      notify('Gagal menghubungi server.', 'error');
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -402,9 +523,16 @@ export function SantriListClient({
                 {paginated.map((s) => (
                   <tr key={s.id}>
                     <td>
-                      <Link href={`/santri/${s.id}`} className="font-bold text-[var(--ink)] hover:text-[var(--green)] no-underline block">
-                        {s.nama_lengkap}
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link href={`/santri/${s.id}`} className="font-bold text-[var(--ink)] hover:text-[var(--green)] no-underline">
+                          {s.nama_lengkap}
+                        </Link>
+                        {s.status !== 'aktif' ? (
+                          <span className="badge-status bg-[var(--surface-subtle)] text-[var(--ink-muted)] border border-[var(--border-soft)]">
+                            {s.status === 'lulus' ? 'Lulus' : 'Pindah'}
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="text-xs text-[var(--ink-muted)]">
                         Panggilan: {s.nama_panggilan} | {s.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}
                         {s.nis ? ` | NIS: ${s.nis}` : ''}
@@ -423,16 +551,32 @@ export function SantriListClient({
                       )}
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div className="inline-flex gap-1.5">
+                      <div className="inline-flex flex-wrap justify-end gap-1.5">
                         <Link href={`/santri/${s.id}`} className="btn-secondary min-h-[38px] px-3 text-xs">
                           Buka
                         </Link>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(s)}
+                          className="btn-secondary min-h-[38px] px-3 text-xs"
+                        >
+                          Edit
+                        </button>
                         <a
                           href={`/api/pdf/${encodeURIComponent(s.id)}`}
                           className="btn-primary min-h-[38px] px-3 text-xs"
                         >
                           PDF
                         </a>
+                        {isAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingSantri(s)}
+                            className="btn-danger min-h-[38px] px-3 text-xs"
+                          >
+                            Hapus
+                          </button>
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -577,6 +721,152 @@ export function SantriListClient({
                   {importBusy ? 'Mengimpor...' : `Import ${parsedImport.length} Santri`}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Edit Santri Modal */}
+      {editingSantri ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-santri-title"
+          onClick={() => { if (!editBusy) setEditingSantri(null); }}
+        >
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+            <h2 id="edit-santri-title" className="text-lg font-bold m-0 mb-4">Edit Data Santri</h2>
+            <form onSubmit={handleEditSubmit} className="space-y-3">
+              <div>
+                <label htmlFor="edit-nama" className="field-label">Nama Lengkap</label>
+                <input
+                  id="edit-nama"
+                  type="text"
+                  required
+                  value={editForm.nama_lengkap}
+                  onChange={(e) => setEditForm({ ...editForm, nama_lengkap: e.target.value })}
+                  className="field-input"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="edit-panggilan" className="field-label">Nama Panggilan (untuk WA)</label>
+                  <input
+                    id="edit-panggilan"
+                    type="text"
+                    value={editForm.nama_panggilan}
+                    onChange={(e) => setEditForm({ ...editForm, nama_panggilan: e.target.value })}
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-jk" className="field-label">Jenis Kelamin</label>
+                  <select
+                    id="edit-jk"
+                    value={editForm.jenis_kelamin}
+                    onChange={(e) => setEditForm({ ...editForm, jenis_kelamin: e.target.value as 'L' | 'P' })}
+                    className="field-select"
+                  >
+                    <option value="L">Laki-laki</option>
+                    <option value="P">Perempuan</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="edit-kelas" className="field-label">Kelas Aktif</label>
+                  <select
+                    id="edit-kelas"
+                    value={editForm.kelas_aktif_id}
+                    onChange={(e) => setEditForm({ ...editForm, kelas_aktif_id: e.target.value })}
+                    className="field-select"
+                  >
+                    {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="edit-wali" className="field-label">Wali Pamong</label>
+                  <select
+                    id="edit-wali"
+                    value={editForm.wali_pamong_id}
+                    onChange={(e) => setEditForm({ ...editForm, wali_pamong_id: e.target.value })}
+                    className="field-select"
+                  >
+                    <option value="">-- Belum ditentukan --</option>
+                    {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="edit-status" className="field-label">Status</label>
+                  <select
+                    id="edit-status"
+                    value={editForm.status}
+                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value as 'aktif' | 'lulus' | 'pindah' })}
+                    className="field-select"
+                  >
+                    <option value="aktif">Aktif</option>
+                    <option value="lulus">Lulus</option>
+                    <option value="pindah">Pindah</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="edit-tgl" className="field-label">Tanggal Masuk</label>
+                  <input
+                    id="edit-tgl"
+                    type="text"
+                    value={editForm.tanggal_masuk}
+                    onChange={(e) => setEditForm({ ...editForm, tanggal_masuk: e.target.value })}
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-nis" className="field-label">NIS</label>
+                  <input
+                    id="edit-nis"
+                    type="text"
+                    value={editForm.nis}
+                    onChange={(e) => setEditForm({ ...editForm, nis: e.target.value })}
+                    className="field-input"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button type="button" disabled={editBusy} onClick={() => setEditingSantri(null)} className="btn-secondary">
+                  Batal
+                </button>
+                <button type="submit" disabled={editBusy} className="btn-primary">
+                  {editBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Admin Delete Santri Confirmation Modal */}
+      {deletingSantri ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="del-santri-title"
+          onClick={() => { if (!deleteBusy) setDeletingSantri(null); }}
+        >
+          <div className="modal-panel max-w-md" onClick={(e) => e.stopPropagation()}>
+            <h2 id="del-santri-title" className="text-lg font-bold m-0 mb-2">Hapus Santri Permanen?</h2>
+            <p className="text-sm text-[var(--ink-muted)] m-0 mb-4 leading-relaxed">
+              Anda akan menghapus <strong>{deletingSantri.nama_lengkap}</strong>. Seluruh data nilai, progres Pantau Makna, absensi, dan tanggungan nambal santri ini akan ikut terhapus permanen dan tidak bisa dikembalikan.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={deleteBusy} onClick={() => setDeletingSantri(null)} className="btn-secondary">
+                Batal
+              </button>
+              <button type="button" disabled={deleteBusy} onClick={() => handleDeleteSantri(deletingSantri)} className="btn-danger">
+                {deleteBusy ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+              </button>
             </div>
           </div>
         </div>
