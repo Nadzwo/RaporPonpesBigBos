@@ -44,11 +44,12 @@ async function resolveBrowserLaunchOptions() {
 
   // Linux / Vercel serverless environment
   const chromium = (await import('@sparticuz/chromium')).default;
+  chromium.setGraphicsMode = false;
   const executablePath = await chromium.executablePath();
   return {
     executablePath,
-    args: chromium.args,
-    headless: true as const
+    args: await puppeteer.defaultArgs({ args: chromium.args, headless: 'shell' }),
+    headless: 'shell' as const
   };
 }
 
