@@ -56,7 +56,7 @@ export function AppShell({
       </a>
 
       <header
-        className="bg-white border-b border-[var(--border-soft)]"
+        className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-[var(--border-soft)] shadow-[0_1px_2px_rgba(24,34,29,0.06)]"
         style={{ borderTop: '4px solid var(--green)' }}
       >
         <div className="ledger-container py-3 flex items-center justify-between gap-3">

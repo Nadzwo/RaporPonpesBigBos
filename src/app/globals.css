@@ -34,6 +34,7 @@
     font-size: 16px;
     background-color: var(--canvas);
     color: var(--ink);
+    scroll-padding-top: 84px;
   }
 
   body {
@@ -44,7 +45,7 @@
     font-family: var(--font-sans), "Segoe UI", system-ui, sans-serif;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   h1, h2, h3 {

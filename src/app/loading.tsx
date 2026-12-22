@@ -9,7 +9,7 @@ export default function Loading() {
       <span className="sr-only">Memuat halaman...</span>
 
       <header
-        className="bg-white border-b border-[var(--border-soft)]"
+        className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-[var(--border-soft)] shadow-[0_1px_2px_rgba(24,34,29,0.06)]"
         style={{ borderTop: '4px solid var(--green)' }}
         aria-hidden="true"
       >

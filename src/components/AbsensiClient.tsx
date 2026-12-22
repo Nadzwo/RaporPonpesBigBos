@@ -747,7 +747,7 @@ export function AbsensiClient({
           </div>
 
           {/* Right: Live WhatsApp Template Preview & Save */}
-          <aside className="lg:col-span-5 lg:sticky lg:top-6 card-ledger p-4 sm:p-5 space-y-4">
+          <aside className="lg:col-span-5 lg:sticky lg:top-24 card-ledger p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-bold m-0">3. Preview Laporan WhatsApp</h2>
               {manualWaText !== null ? (
