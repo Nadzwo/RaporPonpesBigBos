@@ -1,4 +1,4 @@
-import { parsePageRange, isRangeComplete } from '@/lib/range-parser';
+import { parsePageRange, evaluateKhatamStatus, isAutoPantauMaknaMateri } from '@/lib/range-parser';
 import type { AggregatedKelasDef, AggregatedKelasSection, AggregatedKurikulum, AggregatedRapotData } from '@/lib/rapot-aggregator';
 
 function escapeHtml(value: unknown): string {
@@ -20,24 +20,24 @@ function resolveNilaiItem(
   kelasId: string,
   kurikulum: AggregatedKurikulum
 ): string {
-  // Single Source of Truth: jika item terhubung ke kitab/halaman dan ada progres halaman, hitung otomatis
-  if (item.kitabId) {
+  // Single Source of Truth: khusus kelas Lambatan ke atas, materi terhubung ke Pantau Makna wajib dihitung otomatis dan tidak boleh jatuh ke nilai manual
+  if (isAutoPantauMaknaMateri(kelasId, item.kitabId) && item.kitabId) {
     const rawRange = santri?.pantauMakna?.[item.kitabId];
     if (item.kitabId === 'alquran') {
       const total = kurikulum?.alquran?.totalHalaman || 606;
       const set = parsePageRange(rawRange, total);
-      if (set.size > 0 && item.pageStart && item.pageEnd) {
-        return isRangeComplete(set, item.pageStart, item.pageEnd) ? 'KHATAM' : 'BELUM KHATAM';
-      }
-    } else {
-      const kitab = (kurikulum?.kitab || []).find((k) => k.id === item.kitabId);
-      if (kitab) {
-        const set = parsePageRange(rawRange, kitab.totalHalaman);
-        if (set.size > 0) {
-          return set.size >= kitab.totalHalaman ? 'KHATAM' : 'BELUM KHATAM';
-        }
-      }
+      const start = item.pageStart || 1;
+      const end = item.pageEnd || total;
+      return evaluateKhatamStatus(set, start, end).status;
     }
+    const kitab = (kurikulum?.kitab || []).find((k) => k.id === item.kitabId);
+    if (!kitab) {
+      return '';
+    }
+    const set = parsePageRange(rawRange, kitab.totalHalaman);
+    const start = item.pageStart || 1;
+    const end = item.pageEnd || kitab.totalHalaman;
+    return evaluateKhatamStatus(set, start, end).status;
   }
   const manual = santri?.kelasData?.[kelasId]?.nilai?.[item.id];
   if (manual !== undefined && manual !== null && String(manual).trim() !== '') {

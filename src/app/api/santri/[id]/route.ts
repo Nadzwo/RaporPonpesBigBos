@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentStaff } from '@/lib/auth';
+import { isAutoPantauMaknaMateri } from '@/lib/range-parser';
 
 export async function PUT(
   request: Request,
@@ -96,17 +97,35 @@ export async function PUT(
     }
   }
 
-  // Upsert nilai batch
+  // Upsert nilai batch (abaikan materi yang terhubung ke Pantau Makna agar tidak bisa diisi manual)
   if (Array.isArray(body.nilai) && body.nilai.length > 0) {
-    const rows = body.nilai.map((n: { kelas_id: string; materi_id: string; nilai: string }) => ({
-      santri_id: id,
-      kelas_id: n.kelas_id,
-      materi_id: n.materi_id,
-      nilai: String(n.nilai || '').trim()
-    }));
-    const { error } = await supabase.from('santri_nilai').upsert(rows, { onConflict: 'santri_id,materi_id' });
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 403 });
+    const submittedIds = body.nilai
+      .map((n: { materi_id?: string }) => String(n.materi_id || ''))
+      .filter(Boolean);
+    const { data: linkedMateri } = await supabase
+      .from('kurikulum_materi')
+      .select('id, kelas_id, kitab_id')
+      .in('id', submittedIds)
+      .not('kitab_id', 'is', null);
+    const lockedIds = new Set(
+      (linkedMateri || [])
+        .filter((m) => isAutoPantauMaknaMateri(m.kelas_id, m.kitab_id))
+        .map((m) => m.id)
+    );
+
+    const rows = body.nilai
+      .filter((n: { materi_id?: string }) => !lockedIds.has(String(n.materi_id || '')))
+      .map((n: { kelas_id: string; materi_id: string; nilai: string }) => ({
+        santri_id: id,
+        kelas_id: n.kelas_id,
+        materi_id: n.materi_id,
+        nilai: String(n.nilai || '').trim()
+      }));
+    if (rows.length > 0) {
+      const { error } = await supabase.from('santri_nilai').upsert(rows, { onConflict: 'santri_id,materi_id' });
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 403 });
+      }
     }
   }
 

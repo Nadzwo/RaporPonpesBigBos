@@ -140,6 +140,45 @@ export function isRangeComplete(pageSet: Set<number> | null | undefined, start: 
   return true;
 }
 
+export type KhatamStatus = '' | 'BELUM KHATAM' | 'KHATAM';
+
+export function evaluateKhatamStatus(
+  pageSet: Set<number> | null | undefined,
+  start: number,
+  end: number
+): { status: KhatamStatus; filled: number; total: number } {
+  if (start <= 0 || end < start) {
+    return { status: '', filled: 0, total: 0 };
+  }
+  const total = end - start + 1;
+  if (!pageSet || pageSet.size === 0) {
+    return { status: '', filled: 0, total };
+  }
+  let filled = 0;
+  for (let i = start; i <= end; i += 1) {
+    if (pageSet.has(i)) filled += 1;
+  }
+  if (filled === 0) {
+    return { status: '', filled: 0, total };
+  }
+  if (filled >= total) {
+    return { status: 'KHATAM', filled, total };
+  }
+  return { status: 'BELUM KHATAM', filled, total };
+}
+
+const MANUAL_ONLY_KELAS_IDS = new Set(['bacaan', 'pegon']);
+
+export function isAutoPantauMaknaMateri(
+  kelasId: string | null | undefined,
+  kitabId: string | null | undefined
+): boolean {
+  if (!kitabId) return false;
+  const normalizedKelas = String(kelasId || '').trim().toLowerCase();
+  if (MANUAL_ONLY_KELAS_IDS.has(normalizedKelas)) return false;
+  return true;
+}
+
 export function getProgressStats(input: string | number[] | Set<number> | null | undefined, maxPages: number) {
   const set = input instanceof Set ? input : parsePageRange(input, maxPages);
   const filled = set.size;

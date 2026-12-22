@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {
   computeEffectivePages,
+  evaluateKhatamStatus,
   formatPageSet,
+  isAutoPantauMaknaMateri,
   isRangeComplete,
   parsePageRange
 } from '../src/lib/range-parser.ts';
@@ -36,6 +38,53 @@ assert.equal(eff.pages.size, 19);
 assert.equal(eff.pages.has(5), false);
 assert.equal(eff.pages.has(16), true);
 assert.equal(eff.formatted, '1-4, 6-20');
+
+// 1b. evaluateKhatamStatus tests (3-state Pantau Makna integration)
+assert.deepEqual(evaluateKhatamStatus(new Set(), 1, 120), {
+  status: '',
+  filled: 0,
+  total: 120
+});
+assert.deepEqual(evaluateKhatamStatus(parsePageRange('1-120 !50', 120), 1, 120), {
+  status: 'BELUM KHATAM',
+  filled: 119,
+  total: 120
+});
+assert.deepEqual(evaluateKhatamStatus(parsePageRange('ALL', 120), 1, 120), {
+  status: 'KHATAM',
+  filled: 120,
+  total: 120
+});
+const quranLambatanFull = parsePageRange('361-606', 606);
+assert.deepEqual(evaluateKhatamStatus(quranLambatanFull, 361, 606), {
+  status: 'KHATAM',
+  filled: 246,
+  total: 246
+});
+assert.deepEqual(evaluateKhatamStatus(quranLambatanFull, 1, 360), {
+  status: '',
+  filled: 0,
+  total: 360
+});
+const quranLambatanGap = parsePageRange('361-606 !400', 606);
+assert.deepEqual(evaluateKhatamStatus(quranLambatanGap, 361, 606), {
+  status: 'BELUM KHATAM',
+  filled: 245,
+  total: 246
+});
+assert.deepEqual(evaluateKhatamStatus(quranLambatanGap, 1, 360), {
+  status: '',
+  filled: 0,
+  total: 360
+});
+
+// 1c. isAutoPantauMaknaMateri tests (khusus kelas Lambatan ke atas)
+assert.equal(isAutoPantauMaknaMateri('bacaan', 'alquran'), false);
+assert.equal(isAutoPantauMaknaMateri('pegon', 'kitab_al_sholah'), false);
+assert.equal(isAutoPantauMaknaMateri('lambatan', 'alquran'), true);
+assert.equal(isAutoPantauMaknaMateri('cepatan', 'kitab_khotbah'), true);
+assert.equal(isAutoPantauMaknaMateri('hadits_besar', 'kitab_khotbah'), true);
+assert.equal(isAutoPantauMaknaMateri('lambatan', null), false);
 
 // 2. wa-template test matching Ponpes BIG sample format
 const wa = buildWaReport({

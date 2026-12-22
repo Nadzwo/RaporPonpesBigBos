@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { computeEffectivePages, formatPageSet, isRangeComplete, parsePageRange } from '@/lib/range-parser';
+import { computeEffectivePages, evaluateKhatamStatus, formatPageSet, isAutoPantauMaknaMateri, parsePageRange } from '@/lib/range-parser';
 import type { AggregatedRapotData } from '@/lib/rapot-aggregator';
 import type { StaffRole } from '@/types/db';
 import { formatTanggalIndo } from '@/lib/wa-template';
@@ -155,11 +155,19 @@ export function SantriDetailClient({
     setSaving(true);
     try {
       const kId = activeKelasDef.id;
-      const nilaiItems = Object.entries(nilaiDraft[kId] || {}).map(([materi_id, nilai]) => ({
-        kelas_id: kId,
-        materi_id,
-        nilai
-      }));
+      const kitabLinkedIds = new Set(
+        activeKelasDef.sections
+          .flatMap((s) => s.items)
+          .filter((i) => isAutoPantauMaknaMateri(kId, i.kitabId))
+          .map((i) => i.id)
+      );
+      const nilaiItems = Object.entries(nilaiDraft[kId] || {})
+        .filter(([materi_id]) => !kitabLinkedIds.has(materi_id))
+        .map(([materi_id, nilai]) => ({
+          kelas_id: kId,
+          materi_id,
+          nilai
+        }));
       const absItems = activeKelasDef.bulanAbsensi.map((bln) => {
         const key = `${kId}::${bln.toUpperCase()}`;
         const row = absManDraft[key] || { alfa: 0, izin: 0, sakit: 0, sambang: 0 };
@@ -474,7 +482,11 @@ export function SantriDetailClient({
               <div>
                 <h2 className="text-lg font-bold m-0">Kelas {activeKelasDef.nama}</h2>
                 <p className="text-xs text-[var(--ink-muted)] mt-1 m-0">
-                  Materi yang terhubung ke kitab otomatis mengikuti hasil Pantau Makna.
+                  {activeKelasDef.sections.some((s) =>
+                    s.items.some((i) => isAutoPantauMaknaMateri(activeKelasDef.id, i.kitabId))
+                  )
+                    ? 'Materi Pokok kelas Lambatan ke atas otomatis mengikuti progres Pantau Makna (0 hal = Belum dikaji, sebagian = Belum Khatam, penuh = Khatam) dan tidak bisa diisi manual.'
+                    : 'Status materi pada kelas ini diisi manual sesuai pencapaian santri.'}
                 </p>
               </div>
               <div className="w-full sm:w-56">
@@ -498,28 +510,65 @@ export function SantriDetailClient({
                   <table className="ledger-table">
                     <tbody>
                       {sec.items.map((item) => {
-                        let autoLabel = '';
-                        if (item.kitabId) {
-                          const bd = breakdownState[item.kitabId];
-                          if (bd && bd.filledCount > 0) {
-                            if (item.kitabId === 'alquran' && item.pageStart && item.pageEnd) {
-                              const set = parsePageRange(bd.effectiveExpr, bd.totalHalaman);
-                              autoLabel = isRangeComplete(set, item.pageStart, item.pageEnd) ? 'KHATAM' : 'BELUM KHATAM';
-                            } else {
-                              autoLabel = bd.khatam ? 'KHATAM' : 'BELUM KHATAM';
-                            }
-                          }
-                        }
                         const currVal = nilaiDraft[activeKelasDef.id]?.[item.id] || '';
+                        if (isAutoPantauMaknaMateri(activeKelasDef.id, item.kitabId) && item.kitabId) {
+                          const linkedKitabId = item.kitabId;
+                          const bd = breakdownState[linkedKitabId];
+                          const totalHalaman =
+                            bd?.totalHalaman ||
+                            (linkedKitabId === 'alquran'
+                              ? data.kurikulum.alquran.totalHalaman
+                              : data.kurikulum.kitab.find((k) => k.id === linkedKitabId)?.totalHalaman || 0);
+                          const start = item.pageStart || 1;
+                          const end = item.pageEnd || totalHalaman;
+                          const set = parsePageRange(bd?.effectiveExpr, totalHalaman);
+                          const evalRes = evaluateKhatamStatus(set, start, end);
+                          const badgeClass =
+                            evalRes.status === 'KHATAM'
+                              ? 'status-hadir'
+                              : evalRes.status === 'BELUM KHATAM'
+                                ? 'status-pulang'
+                                : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] border border-[var(--border-soft)]';
+                          const statusLabel = evalRes.status || 'Belum dikaji';
+                          const actionLabel =
+                            evalRes.status === 'KHATAM'
+                              ? 'Lihat Grid'
+                              : evalRes.status === 'BELUM KHATAM'
+                                ? 'Lengkapi'
+                                : 'Isi Pantau Makna';
+                          return (
+                            <tr key={item.id}>
+                              <td className="font-medium">{item.nama}</td>
+                              <td style={{ minWidth: 250 }}>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className={`badge-status ${badgeClass}`}>
+                                    {statusLabel}
+                                  </span>
+                                  {evalRes.total > 0 ? (
+                                    <span className="text-xs text-[var(--ink-muted)]">
+                                      ({evalRes.filled}/{evalRes.total} hal)
+                                    </span>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      selectKitab(linkedKitabId);
+                                      setTab('makna');
+                                    }}
+                                    className="text-xs font-semibold text-[var(--green)] hover:text-[var(--green-hover)] underline underline-offset-2"
+                                  >
+                                    {actionLabel}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        }
                         return (
                           <tr key={item.id}>
                             <td className="font-medium">{item.nama}</td>
                             <td style={{ width: 220 }}>
-                              {autoLabel ? (
-                                <span className={`badge-status ${autoLabel === 'KHATAM' ? 'status-hadir' : 'status-pulang'}`}>
-                                  Otomatis: {autoLabel}
-                                </span>
-                              ) : sec.tipe === 'huruf' ? (
+                              {sec.tipe === 'huruf' ? (
                                 <select
                                   disabled={!canEdit}
                                   aria-label={`Nilai ${item.nama}`}
