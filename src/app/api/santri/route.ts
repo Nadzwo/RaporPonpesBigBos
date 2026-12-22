@@ -21,8 +21,8 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const { staff } = await getCurrentStaff();
-  if (!staff || staff.role !== 'admin') {
-    return NextResponse.json({ error: 'Hanya Admin yang dapat menambah santri.' }, { status: 403 });
+  if (!staff) {
+    return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
   }
 
   const body = await request.json();

@@ -2,8 +2,6 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentStaff } from '@/lib/auth';
 
-const KELAS_ORDER = ['bacaan', 'pegon', 'lambatan', 'cepatan'];
-
 export async function PUT(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -24,9 +22,14 @@ export async function PUT(
     if (currErr || !curr) {
       return NextResponse.json({ error: 'Santri tidak ditemukan.' }, { status: 404 });
     }
-    const idx = KELAS_ORDER.indexOf(curr.kelas_aktif_id);
-    const nextKelas = body.target_kelas_id || KELAS_ORDER[idx + 1];
-    if (!nextKelas || !KELAS_ORDER.includes(nextKelas)) {
+    const { data: kelasRows } = await supabase
+      .from('kurikulum_kelas')
+      .select('id, urutan')
+      .order('urutan');
+    const kelasOrder = (kelasRows || []).map((k) => k.id);
+    const idx = kelasOrder.indexOf(curr.kelas_aktif_id);
+    const nextKelas = body.target_kelas_id || (idx >= 0 ? kelasOrder[idx + 1] : undefined);
+    if (!nextKelas || !kelasOrder.includes(nextKelas)) {
       return NextResponse.json({ error: 'Santri sudah di jenjang tertinggi atau kelas tujuan tidak valid.' }, { status: 400 });
     }
     const tglNaik = String(body.tgl_masuk || '').trim() || new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });

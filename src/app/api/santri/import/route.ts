@@ -12,14 +12,16 @@ interface ImportRowInput {
   nis?: string;
 }
 
-const VALID_KELAS = new Set(['bacaan', 'pegon', 'lambatan', 'cepatan']);
+const VALID_KELAS = new Set(['bacaan', 'pegon', 'lambatan', 'cepatan', 'hadits_besar', 'saringan']);
 
 function normalizeKelas(raw?: string): string {
   const s = String(raw || '').trim().toLowerCase();
   if (VALID_KELAS.has(s)) return s;
+  if (s.includes('saring')) return 'saringan';
+  if (s.includes('hadit')) return 'hadits_besar';
   if (s.includes('cepat')) return 'cepatan';
   if (s.includes('lambat')) return 'lambatan';
-  if (s.includes('pegon')) return 'pegon';
+  if (s.includes('pegon') || s.includes('pemula')) return 'pegon';
   return 'bacaan';
 }
 
@@ -48,8 +50,8 @@ function derivePanggilan(fullName: string): string {
 
 export async function POST(request: Request) {
   const { staff } = await getCurrentStaff();
-  if (!staff || staff.role !== 'admin') {
-    return NextResponse.json({ error: 'Hanya Admin yang dapat mengimpor data santri.' }, { status: 403 });
+  if (!staff) {
+    return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
   }
 
   const body = await request.json();

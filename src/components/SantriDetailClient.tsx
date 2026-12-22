@@ -22,8 +22,8 @@ export interface SantriNambalItem {
 }
 
 export function SantriDetailClient({
-  currentStaffRole,
-  currentStaffId,
+  currentStaffRole: _currentStaffRole,
+  currentStaffId: _currentStaffId,
   data,
   waliList,
   rawSantriMeta,
@@ -51,9 +51,9 @@ export function SantriDetailClient({
   nambalItems: SantriNambalItem[];
 }) {
   const router = useRouter();
-  const canEdit =
-    currentStaffRole === 'admin' ||
-    (currentStaffRole === 'wali_pamong' && rawSantriMeta.wali_pamong_id === currentStaffId);
+  const canEdit = true;
+  void _currentStaffRole;
+  void _currentStaffId;
 
   const [tab, setTab] = useState<DetailTab>('biodata');
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'error' } | null>(null);

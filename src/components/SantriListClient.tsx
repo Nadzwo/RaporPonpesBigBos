@@ -96,7 +96,9 @@ export function SantriListClient({
   const [addPanggilan, setAddPanggilan] = useState('');
   const [addJk, setAddJk] = useState<'L' | 'P'>('L');
   const [addKelas, setAddKelas] = useState('bacaan');
-  const [addWali, setAddWali] = useState('');
+  const [addWali, setAddWali] = useState(
+    currentStaffRole === 'wali_pamong' ? currentStaffId : ''
+  );
   const [addTgl, setAddTgl] = useState('');
   const [addNis, setAddNis] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -288,16 +290,12 @@ export function SantriListClient({
     <div className="space-y-5">
       {/* Top Action Bar */}
       <div className="flex flex-wrap gap-2">
-        {currentStaffRole === 'admin' ? (
-          <>
-            <button type="button" onClick={() => setShowAdd(true)} className="btn-primary">
-              + Tambah Santri
-            </button>
-            <button type="button" onClick={() => setShowImport(true)} className="btn-secondary">
-              Import Massal (CSV / Excel)
-            </button>
-          </>
-        ) : null}
+        <button type="button" onClick={() => setShowAdd(true)} className="btn-primary">
+          + Tambah Santri
+        </button>
+        <button type="button" onClick={() => setShowImport(true)} className="btn-secondary">
+          Import Massal (CSV / Excel)
+        </button>
         <Link href="/onboarding" className="btn-secondary">
           Atur Santri Binaan
         </Link>
