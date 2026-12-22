@@ -437,42 +437,57 @@ export default async function DashboardPage() {
                 </Link>
               </div>
             ) : (
-              <div className="table-scroll max-h-[340px] overflow-y-auto">
-                <table className="ledger-table">
-                  <thead>
-                    <tr>
-                      <th>Nama Santri</th>
-                      <th>Kelas</th>
-                      <th style={{ textAlign: 'right' }}>Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {scopedSantri.map((s) => {
-                      const bio = (s.biodata || {}) as Record<string, string | undefined>;
-                      const klsSekolah = bio.kelasSekolah ? ` (Kls ${bio.kelasSekolah})` : '';
-                      return (
-                        <tr key={s.id}>
-                          <td>
-                            <div className="font-semibold text-[var(--ink)]">{s.nama_lengkap}</div>
-                          </td>
-                          <td className="text-xs text-[var(--ink-muted)] whitespace-nowrap">
-                            {kelasMap.get(s.kelas_aktif_id) || s.kelas_aktif_id}
-                            {klsSekolah}
-                          </td>
-                          <td style={{ textAlign: 'right' }}>
-                            <Link
-                              href={`/santri/${s.id}`}
-                              className="text-sm font-semibold text-[var(--green)] hover:underline whitespace-nowrap"
-                            >
-                              Rapot
-                            </Link>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                <div className="table-scroll">
+                  <table className="ledger-table">
+                    <thead>
+                      <tr>
+                        <th>Nama Santri</th>
+                        <th>Kelas</th>
+                        <th style={{ textAlign: 'right' }}>Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {scopedSantri.slice(0, 10).map((s) => {
+                        const bio = (s.biodata || {}) as Record<string, string | undefined>;
+                        const klsSekolah = bio.kelasSekolah ? ` (Kls ${bio.kelasSekolah})` : '';
+                        return (
+                          <tr key={s.id}>
+                            <td>
+                              <div className="font-semibold text-[var(--ink)]">{s.nama_lengkap}</div>
+                            </td>
+                            <td className="text-xs text-[var(--ink-muted)] whitespace-nowrap">
+                              {kelasMap.get(s.kelas_aktif_id) || s.kelas_aktif_id}
+                              {klsSekolah}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <Link
+                                href={`/santri/${s.id}`}
+                                className="text-sm font-semibold text-[var(--green)] hover:underline whitespace-nowrap"
+                              >
+                                Rapot
+                              </Link>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {scopedSantri.length > 10 ? (
+                  <div className="mt-3 pt-3 border-t border-[var(--border-soft)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[var(--ink-muted)]">
+                      Menampilkan 10 dari {scopedSantri.length} santri binaan
+                    </span>
+                    <Link
+                      href={`/santri?wali=${staff.id}`}
+                      className="font-semibold text-[var(--green)] hover:underline"
+                    >
+                      Lihat semua di Master Santri
+                    </Link>
+                  </div>
+                ) : null}
+              </>
             )}
           </section>
         )}

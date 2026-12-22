@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { formatTanggalIndo } from '@/lib/wa-template';
+import { PaginationBar } from '@/components/PaginationBar';
 
 export interface NambalRow {
   id: string;
@@ -39,6 +40,8 @@ export function NambalClient({
   const [filterKelas, setFilterKelas] = useState('');
   const [filterWali, setFilterWali] = useState('');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'error' } | null>(null);
 
@@ -55,6 +58,17 @@ export function NambalClient({
       return true;
     });
   }, [rows, filterStatus, filterKelas, filterWali, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterStatus, filterKelas, filterWali, search, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const paginated = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  );
 
   async function toggleStatus(row: NambalRow) {
     const nextStatus = row.status === 'selesai' ? 'belum' : 'selesai';
@@ -177,7 +191,7 @@ export function NambalClient({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((row) => (
+                {paginated.map((row) => (
                   <tr key={row.id}>
                     <td>
                       <Link
@@ -229,6 +243,17 @@ export function NambalClient({
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            totalItems={filtered.length}
+            page={safePage}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+            itemLabel="tanggungan"
+          />
         </section>
       )}
 

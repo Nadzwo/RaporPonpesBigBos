@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { StaffMember } from '@/types/db';
+import { PaginationBar } from '@/components/PaginationBar';
 
 export interface OnboardingSantriItem {
   id: string;
@@ -52,6 +53,8 @@ export function OnboardingClient({
   const [filterKelas, setFilterKelas] = useState('');
   const [filterGender, setFilterGender] = useState('');
   const [onlyAvailable, setOnlyAvailable] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -100,20 +103,31 @@ export function OnboardingClient({
     });
   }, [santriList, search, filterKelas, filterGender, onlyAvailable, legacyStaffId, staff.id, isAdmin]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [search, filterKelas, filterGender, onlyAvailable, legacyStaffId, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredSantri.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const paginatedSantri = useMemo(
+    () => filteredSantri.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredSantri, safePage, pageSize]
+  );
+
   function toggleSantri(id: string) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   function selectAllVisible() {
     const next = new Set(selectedIds);
-    for (const s of filteredSantri) {
+    for (const s of paginatedSantri) {
       if (isSelectable(s)) next.add(s.id);
     }
     setSelectedIds(Array.from(next));
   }
 
   function clearVisible() {
-    const visibleIds = new Set(filteredSantri.map((s) => s.id));
+    const visibleIds = new Set(paginatedSantri.map((s) => s.id));
     setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)));
   }
 
@@ -346,18 +360,18 @@ export function OnboardingClient({
             <button
               type="button"
               onClick={selectAllVisible}
-              disabled={filteredSantri.length === 0}
+              disabled={paginatedSantri.length === 0}
               className="btn-secondary min-h-[36px] px-3 text-xs"
             >
-              Pilih yang tampil ({filteredSantri.filter(isSelectable).length})
+              Pilih halaman ini ({paginatedSantri.filter(isSelectable).length})
             </button>
             <button
               type="button"
               onClick={clearVisible}
-              disabled={filteredSantri.length === 0}
+              disabled={paginatedSantri.length === 0}
               className="btn-secondary min-h-[36px] px-3 text-xs"
             >
-              Bersihkan yang tampil
+              Bersihkan halaman ini
             </button>
           </div>
         </div>
@@ -372,8 +386,9 @@ export function OnboardingClient({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[520px] overflow-y-auto pr-1">
-            {filteredSantri.map((s) => {
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {paginatedSantri.map((s) => {
               const selectable = isSelectable(s);
               const checked = selectedSet.has(s.id);
               const fromLegacy = legacySantriIds.has(s.id);
@@ -417,7 +432,21 @@ export function OnboardingClient({
                 </label>
               );
             })}
-          </div>
+            </div>
+            <div className="-mx-5 -mb-5 mt-4 overflow-hidden rounded-b-[8px]">
+              <PaginationBar
+                totalItems={filteredSantri.length}
+                page={safePage}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+                itemLabel="santri"
+              />
+            </div>
+          </>
         )}
       </section>
 

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import JSZip from 'jszip';
 import type { StaffRole } from '@/types/db';
 import { DownloadIcon } from '@/components/Icons';
+import { PaginationBar } from '@/components/PaginationBar';
 
 export interface SantriListItem {
   id: string;
@@ -86,6 +87,8 @@ export function SantriListClient({
   );
   const [filterGender, setFilterGender] = useState('');
   const [filterStatus, setFilterStatus] = useState<'aktif' | 'semua'>('aktif');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   // Modals
   const [showAdd, setShowAdd] = useState(false);
@@ -142,6 +145,17 @@ export function SantriListClient({
       return true;
     });
   }, [initialSantri, search, filterKelas, filterWali, filterGender, filterStatus]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, filterKelas, filterWali, filterGender, filterStatus, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const paginated = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  );
 
   const parsedImport = useMemo(() => parseBulkText(importRaw), [importRaw]);
 
@@ -385,7 +399,7 @@ export function SantriListClient({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((s) => (
+                {paginated.map((s) => (
                   <tr key={s.id}>
                     <td>
                       <Link href={`/santri/${s.id}`} className="font-bold text-[var(--ink)] hover:text-[var(--green)] no-underline block">
@@ -427,6 +441,17 @@ export function SantriListClient({
             </table>
           </div>
         )}
+        <PaginationBar
+          totalItems={filtered.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          itemLabel="santri"
+        />
       </section>
 
       {/* Add Santri Modal */}

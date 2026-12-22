@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { buildWaReport, formatTanggalIndo, getBulanUpperFromDate } from '@/lib/wa-template';
 import type { AbsenStatus, JenisKegiatan, PresetSesiWaktu, StaffRole } from '@/types/db';
 import { CopyIcon } from '@/components/Icons';
+import { PaginationBar } from '@/components/PaginationBar';
 
 export interface AbsensiSantriLite {
   id: string;
@@ -116,6 +117,8 @@ export function AbsensiClient({
   const [filterMonth, setFilterMonth] = useState(todayStr.slice(0, 7));
   const [filterKelas, setFilterKelas] = useState('');
   const [filterJenis, setFilterJenis] = useState('');
+  const [recapPage, setRecapPage] = useState(1);
+  const [recapPageSize, setRecapPageSize] = useState(10);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const selectedJenis = useMemo(
@@ -420,6 +423,17 @@ export function AbsensiClient({
     }
     return Array.from(map.values()).sort((a, b) => b.totalAbsen - a.totalAbsen || a.nama.localeCompare(b.nama));
   }, [filteredHistory, santriList, filterKelas]);
+
+  useEffect(() => {
+    setRecapPage(1);
+  }, [filterMonth, filterKelas, filterJenis, recapPageSize]);
+
+  const recapTotalPages = Math.max(1, Math.ceil(monthlyRecap.length / recapPageSize));
+  const safeRecapPage = Math.min(Math.max(1, recapPage), recapTotalPages);
+  const paginatedRecap = useMemo(
+    () => monthlyRecap.slice((safeRecapPage - 1) * recapPageSize, safeRecapPage * recapPageSize),
+    [monthlyRecap, safeRecapPage, recapPageSize]
+  );
 
   return (
     <div className="space-y-5">
@@ -954,7 +968,7 @@ export function AbsensiClient({
                   </tr>
                 </thead>
                 <tbody>
-                  {monthlyRecap.map((r) => (
+                  {paginatedRecap.map((r) => (
                     <tr key={r.id}>
                       <td className="font-semibold">{r.nama}</td>
                       <td className="text-xs uppercase text-[var(--ink-muted)]">{r.kelas}</td>
@@ -967,6 +981,17 @@ export function AbsensiClient({
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              totalItems={monthlyRecap.length}
+              page={safeRecapPage}
+              pageSize={recapPageSize}
+              onPageChange={setRecapPage}
+              onPageSizeChange={(size) => {
+                setRecapPageSize(size);
+                setRecapPage(1);
+              }}
+              itemLabel="santri"
+            />
           </section>
         </div>
       )}
