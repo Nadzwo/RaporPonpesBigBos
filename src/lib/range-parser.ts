@@ -179,6 +179,24 @@ export function isAutoPantauMaknaMateri(
   return true;
 }
 
+export function getDefaultPreviousClassNilai(params: {
+  kelasOrder: string[];
+  activeKelasId: string;
+  targetKelasId: string;
+  sectionTipe: 'khatam' | 'huruf';
+  kitabId: string | null | undefined;
+}): string {
+  const activeIdx = params.kelasOrder.indexOf(params.activeKelasId);
+  const targetIdx = params.kelasOrder.indexOf(params.targetKelasId);
+  if (activeIdx <= 0 || targetIdx < 0 || targetIdx >= activeIdx) {
+    return '';
+  }
+  if (isAutoPantauMaknaMateri(params.targetKelasId, params.kitabId)) {
+    return '';
+  }
+  return params.sectionTipe === 'huruf' ? 'B' : 'KHATAM';
+}
+
 export function getProgressStats(input: string | number[] | Set<number> | null | undefined, maxPages: number) {
   const set = input instanceof Set ? input : parsePageRange(input, maxPages);
   const filled = set.size;

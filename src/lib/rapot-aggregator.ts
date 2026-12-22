@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
-import { computeEffectivePages, formatPageSet } from '@/lib/range-parser';
+import { computeEffectivePages, formatPageSet, getDefaultPreviousClassNilai } from '@/lib/range-parser';
 import { getBulanUpperFromDate } from '@/lib/wa-template';
 import type {
   KurikulumKelas,
@@ -350,6 +350,7 @@ export async function aggregateSantriRapot(santriId: string): Promise<Aggregated
     nilaiByKelas.set(n.kelas_id, map);
   }
 
+  const kelasOrder = kurikulum.kelas.map((item) => item.id);
   const kelasData: AggregatedRapotData['santri']['kelasData'] = {};
   for (const k of kurikulum.kelas) {
     const riw = riwayatMap.get(k.id);
@@ -371,13 +372,29 @@ export async function aggregateSantriRapot(santriId: string): Promise<Aggregated
       };
     }
 
+    const resolvedNilai: Record<string, string> = { ...(nilaiByKelas.get(k.id) || {}) };
+    for (const sec of k.sections) {
+      for (const item of sec.items) {
+        if (!resolvedNilai[item.id] || !resolvedNilai[item.id].trim()) {
+          const defVal = getDefaultPreviousClassNilai({
+            kelasOrder,
+            activeKelasId: santri.kelas_aktif_id,
+            targetKelasId: k.id,
+            sectionTipe: sec.tipe,
+            kitabId: item.kitabId
+          });
+          if (defVal) resolvedNilai[item.id] = defVal;
+        }
+      }
+    }
+
     kelasData[k.id] = {
       aktif: riw ? riw.aktif !== false : true,
       tglMasuk: riw?.tgl_masuk || '',
       waliPamong: kWali?.nama_singkat || waliDisplayName,
       waliTtdDataUrl: kWali?.ttd_data_url || waliTtd,
       catatanWali: riw?.catatan_wali || '',
-      nilai: nilaiByKelas.get(k.id) || {},
+      nilai: resolvedNilai,
       absensi: absensiObj
     };
   }

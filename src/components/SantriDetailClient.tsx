@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { computeEffectivePages, evaluateKhatamStatus, formatPageSet, isAutoPantauMaknaMateri, parsePageRange } from '@/lib/range-parser';
+import { computeEffectivePages, evaluateKhatamStatus, formatPageSet, getDefaultPreviousClassNilai, isAutoPantauMaknaMateri, parsePageRange } from '@/lib/range-parser';
 import type { AggregatedRapotData } from '@/lib/rapot-aggregator';
 import type { StaffRole } from '@/types/db';
 import { formatTanggalIndo } from '@/lib/wa-template';
@@ -117,7 +117,29 @@ export function SantriDetailClient({
       const json = await res.json();
       if (!res.ok) return notify(json.error || 'Gagal menaikkan kelas.', 'error');
       setProfile((p) => ({ ...p, kelas_aktif_id: next }));
-      notify(`Santri berhasil naik ke kelas ${getKelasLabel(next)}. Riwayat kelas sebelumnya tetap tersimpan.`);
+      setNilaiDraft((prev) => {
+        const updated: Record<string, Record<string, string>> = {};
+        for (const k of data.kurikulum.kelas) {
+          const cur = { ...(prev[k.id] || {}) };
+          for (const sec of k.sections) {
+            for (const item of sec.items) {
+              if (!cur[item.id] || !cur[item.id].trim()) {
+                const defVal = getDefaultPreviousClassNilai({
+                  kelasOrder,
+                  activeKelasId: next,
+                  targetKelasId: k.id,
+                  sectionTipe: sec.tipe,
+                  kitabId: item.kitabId
+                });
+                if (defVal) cur[item.id] = defVal;
+              }
+            }
+          }
+          updated[k.id] = cur;
+        }
+        return updated;
+      });
+      notify(`Santri berhasil naik ke kelas ${getKelasLabel(next)}. Nilai default kelas sebelumnya otomatis disiapkan.`);
       router.refresh();
     } finally {
       setSaving(false);
@@ -200,10 +222,70 @@ export function SantriDetailClient({
   // ----- Pantau Makna Interactive Grid -----
   const allKitabOptions = useMemo(() => {
     return [
-      { id: 'alquran', nama: "Al-Qur'an (Juz 1-30)", totalHalaman: data.kurikulum.alquran.totalHalaman },
-      ...data.kurikulum.kitab.map((k) => ({ id: k.id, nama: k.nama, totalHalaman: k.totalHalaman }))
+      {
+        id: 'alquran',
+        nama: "Al-Qur'an (Juz 1-30)",
+        totalHalaman: data.kurikulum.alquran.totalHalaman,
+        kelasId: null as string | null,
+        isAlquran: true
+      },
+      ...data.kurikulum.kitab.map((k) => ({
+        id: k.id,
+        nama: k.nama,
+        totalHalaman: k.totalHalaman,
+        kelasId: k.kelasId,
+        isAlquran: false
+      }))
     ];
   }, [data.kurikulum]);
+
+  const kitabClassFilterOptions = useMemo(() => {
+    const classIdsWithKitab = Array.from(
+      new Set(
+        data.kurikulum.kitab
+          .map((k) => k.kelasId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    classIdsWithKitab.sort((a, b) => kelasOrder.indexOf(a) - kelasOrder.indexOf(b));
+    return [
+      { key: 'semua', label: 'Semua', count: allKitabOptions.length },
+      { key: 'alquran', label: "Al-Qur'an", count: allKitabOptions.filter((kb) => kb.isAlquran).length },
+      ...classIdsWithKitab.map((cid) => ({
+        key: cid,
+        label: getKelasLabel(cid),
+        count: allKitabOptions.filter((kb) => kb.isAlquran || kb.kelasId === cid).length
+      }))
+    ];
+  }, [data.kurikulum.kitab, allKitabOptions, kelasOrder]);
+
+  const [kitabKelasFilter, setKitabKelasFilter] = useState<string>(() => {
+    const hasActiveClassKitab = data.kurikulum.kitab.some(
+      (k) => k.kelasId === rawSantriMeta.kelas_aktif_id
+    );
+    return hasActiveClassKitab ? rawSantriMeta.kelas_aktif_id : 'semua';
+  });
+  const [kitabSearch, setKitabSearch] = useState('');
+
+  function filterKitabs(kelasFilter: string, searchQuery: string) {
+    const q = searchQuery.trim().toLowerCase();
+    return allKitabOptions.filter((kb) => {
+      if (kelasFilter === 'alquran') {
+        if (!kb.isAlquran) return false;
+      } else if (kelasFilter !== 'semua') {
+        if (!kb.isAlquran && kb.kelasId !== kelasFilter) return false;
+      }
+      if (q) {
+        return kb.nama.toLowerCase().includes(q) || kb.id.toLowerCase().includes(q);
+      }
+      return true;
+    });
+  }
+
+  const filteredKitabOptions = useMemo(
+    () => filterKitabs(kitabKelasFilter, kitabSearch),
+    [allKitabOptions, kitabKelasFilter, kitabSearch]
+  );
 
   const [selectedKitabId, setSelectedKitabId] = useState('alquran');
   const [breakdownState, setBreakdownState] = useState(data.kitabBreakdown);
@@ -219,6 +301,30 @@ export function SantriDetailClient({
     const bd = breakdownState[id];
     setManualExprInput(bd?.manualExpr || '');
     setExcludeExprInput(bd?.excludeExpr || '');
+  }
+
+  function handleFilterKelasChange(nextFilter: string) {
+    setKitabKelasFilter(nextFilter);
+    const nextList = filterKitabs(nextFilter, kitabSearch);
+    if (nextList.length > 0 && !nextList.some((kb) => kb.id === selectedKitabId)) {
+      selectKitab(nextList[0].id);
+    }
+  }
+
+  function handleKitabSearchChange(nextSearch: string) {
+    setKitabSearch(nextSearch);
+    const nextList = filterKitabs(kitabKelasFilter, nextSearch);
+    if (nextList.length > 0 && !nextList.some((kb) => kb.id === selectedKitabId)) {
+      selectKitab(nextList[0].id);
+    }
+  }
+
+  function jumpToKitab(id: string) {
+    const meta = allKitabOptions.find((k) => k.id === id);
+    setKitabSearch('');
+    setKitabKelasFilter(meta?.kelasId || 'semua');
+    selectKitab(id);
+    setTab('makna');
   }
 
   const effectivePreview = useMemo(() => {
@@ -487,6 +593,11 @@ export function SantriDetailClient({
                   )
                     ? 'Materi Pokok kelas Lambatan ke atas otomatis mengikuti progres Pantau Makna (0 hal = Belum dikaji, sebagian = Belum Khatam, penuh = Khatam) dan tidak bisa diisi manual.'
                     : 'Status materi pada kelas ini diisi manual sesuai pencapaian santri.'}
+                  {kelasOrder.indexOf(profile.kelas_aktif_id) > 0 &&
+                  kelasOrder.indexOf(activeKelasDef.id) >= 0 &&
+                  kelasOrder.indexOf(activeKelasDef.id) < kelasOrder.indexOf(profile.kelas_aktif_id)
+                    ? ' Kelas sebelumnya: status materi non-kitab yang kosong otomatis terisi default KHATAM dan nilai huruf B (tetap bisa diubah lalu disimpan). Materi Pokok berkitab tetap mengikuti Pantau Makna.'
+                    : ''}
                 </p>
               </div>
               <div className="w-full sm:w-56">
@@ -551,10 +662,7 @@ export function SantriDetailClient({
                                   ) : null}
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      selectKitab(linkedKitabId);
-                                      setTab('makna');
-                                    }}
+                                    onClick={() => jumpToKitab(linkedKitabId)}
                                     className="text-xs font-semibold text-[var(--green)] hover:text-[var(--green-hover)] underline underline-offset-2"
                                   >
                                     {actionLabel}
@@ -702,28 +810,113 @@ export function SantriDetailClient({
       {/* Tab 3: Pantau Makna Interaktif */}
       {tab === 'makna' ? (
         <section className="card-ledger p-5 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-            <div className="md:col-span-2">
-              <label htmlFor="pm-kitab" className="field-label">Pilih Al-Qur&apos;an / Kitab</label>
-              <select
-                id="pm-kitab"
-                value={selectedKitabId}
-                onChange={(e) => selectKitab(e.target.value)}
-                className="field-select"
-              >
-                {allKitabOptions.map((kb) => {
-                  const bd = breakdownState[kb.id];
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {kitabClassFilterOptions.map((opt) => {
+                const active = kitabKelasFilter === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleFilterKelasChange(opt.key)}
+                    className={`min-h-[38px] px-3 rounded-[6px] text-xs font-semibold border transition-colors ${
+                      active
+                        ? 'bg-[var(--green)] text-white border-[var(--green)]'
+                        : 'bg-white text-[var(--ink)] border-[var(--border-soft)] hover:bg-[var(--surface-subtle)]'
+                    }`}
+                  >
+                    {opt.label} ({opt.count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-4">
+                <label htmlFor="pm-search" className="field-label">Cari Kitab</label>
+                <input
+                  id="pm-search"
+                  type="search"
+                  value={kitabSearch}
+                  onChange={(e) => handleKitabSearchChange(e.target.value)}
+                  placeholder="Ketik nama kitab (mis. Khotbah, Faroidh, Sholah)..."
+                  className="field-input"
+                />
+              </div>
+              <div className="md:col-span-5">
+                <label htmlFor="pm-kitab" className="field-label">
+                  Pilih Al-Qur&apos;an / Kitab ({filteredKitabOptions.length})
+                </label>
+                <select
+                  id="pm-kitab"
+                  value={
+                    filteredKitabOptions.some((kb) => kb.id === selectedKitabId)
+                      ? selectedKitabId
+                      : filteredKitabOptions[0]?.id || ''
+                  }
+                  onChange={(e) => {
+                    if (e.target.value) selectKitab(e.target.value);
+                  }}
+                  disabled={filteredKitabOptions.length === 0}
+                  className="field-select"
+                >
+                  {filteredKitabOptions.length === 0 ? (
+                    <option value="">Tidak ada kitab ditemukan</option>
+                  ) : (
+                    filteredKitabOptions.map((kb) => {
+                      const bd = breakdownState[kb.id];
+                      return (
+                        <option key={kb.id} value={kb.id}>
+                          {kb.nama} ({bd?.filledCount || 0}/{kb.totalHalaman} hal - {bd?.percent || 0}%)
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
+              </div>
+              <div className="md:col-span-3 p-2.5 rounded-[6px] bg-[var(--yellow-tint)] border border-[#d4b100] text-sm font-bold text-center">
+                {effectivePreview.pages.size} / {currentKitabMeta.totalHalaman} hal ({effectivePreview.percent}%)
+              </div>
+            </div>
+
+            {kitabSearch.trim() && filteredKitabOptions.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5" aria-label="Hasil pencarian kitab">
+                {filteredKitabOptions.map((kb) => {
+                  const active = kb.id === selectedKitabId;
                   return (
-                    <option key={kb.id} value={kb.id}>
-                      {kb.nama} ({bd?.filledCount || 0}/{kb.totalHalaman} hal - {bd?.percent || 0}%)
-                    </option>
+                    <button
+                      key={kb.id}
+                      type="button"
+                      onClick={() => selectKitab(kb.id)}
+                      className={`min-h-[34px] px-2.5 rounded-[6px] text-xs font-semibold border ${
+                        active
+                          ? 'bg-[var(--green-tint)] text-[var(--green-hover)] border-[var(--green)]'
+                          : 'bg-[var(--canvas)] text-[var(--ink)] border-[var(--border-soft)] hover:bg-[var(--surface-subtle)]'
+                      }`}
+                    >
+                      {kb.nama}
+                    </button>
                   );
                 })}
-              </select>
-            </div>
-            <div className="p-2.5 rounded-[6px] bg-[var(--yellow-tint)] border border-[#d4b100] text-sm font-bold text-center">
-              {effectivePreview.pages.size} / {currentKitabMeta.totalHalaman} hal ({effectivePreview.percent}%)
-            </div>
+              </div>
+            ) : null}
+
+            {filteredKitabOptions.length === 0 ? (
+              <div className="p-3 rounded-[6px] bg-[var(--surface-subtle)] border border-[var(--border-soft)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
+                <span>Tidak ada kitab yang cocok dengan pencarian.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKitabKelasFilter('semua');
+                    setKitabSearch('');
+                  }}
+                  className="btn-secondary min-h-[34px] px-3 text-xs"
+                >
+                  Reset Filter
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -3,6 +3,7 @@ import {
   computeEffectivePages,
   evaluateKhatamStatus,
   formatPageSet,
+  getDefaultPreviousClassNilai,
   isAutoPantauMaknaMateri,
   isRangeComplete,
   parsePageRange
@@ -85,6 +86,24 @@ assert.equal(isAutoPantauMaknaMateri('lambatan', 'alquran'), true);
 assert.equal(isAutoPantauMaknaMateri('cepatan', 'kitab_khotbah'), true);
 assert.equal(isAutoPantauMaknaMateri('hadits_besar', 'kitab_khotbah'), true);
 assert.equal(isAutoPantauMaknaMateri('lambatan', null), false);
+
+// 1d. getDefaultPreviousClassNilai tests
+const kOrder = ['bacaan', 'pegon', 'lambatan', 'cepatan', 'hadits_besar', 'saringan'];
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'bacaan', targetKelasId: 'bacaan', sectionTipe: 'khatam', kitabId: null }), '');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'bacaan', targetKelasId: 'pegon', sectionTipe: 'huruf', kitabId: null }), '');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'lambatan', targetKelasId: 'bacaan', sectionTipe: 'khatam', kitabId: null }), 'KHATAM');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'lambatan', targetKelasId: 'bacaan', sectionTipe: 'huruf', kitabId: null }), 'B');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'lambatan', targetKelasId: 'pegon', sectionTipe: 'khatam', kitabId: null }), 'KHATAM');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'lambatan', targetKelasId: 'pegon', sectionTipe: 'huruf', kitabId: null }), 'B');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'lambatan', targetKelasId: 'lambatan', sectionTipe: 'khatam', kitabId: null }), '');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'lambatan', targetKelasId: 'lambatan', sectionTipe: 'huruf', kitabId: null }), '');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'cepatan', targetKelasId: 'lambatan', sectionTipe: 'khatam', kitabId: 'kitab_al_sholah' }), '');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'cepatan', targetKelasId: 'lambatan', sectionTipe: 'khatam', kitabId: null }), 'KHATAM');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'cepatan', targetKelasId: 'lambatan', sectionTipe: 'huruf', kitabId: null }), 'B');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'cepatan', targetKelasId: 'cepatan', sectionTipe: 'huruf', kitabId: null }), '');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'saringan', targetKelasId: 'cepatan', sectionTipe: 'khatam', kitabId: 'kitab_khotbah' }), '');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'saringan', targetKelasId: 'cepatan', sectionTipe: 'khatam', kitabId: null }), 'KHATAM');
+assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'saringan', targetKelasId: 'cepatan', sectionTipe: 'huruf', kitabId: null }), 'B');
 
 // 2. wa-template test matching Ponpes BIG sample format
 const wa = buildWaReport({
