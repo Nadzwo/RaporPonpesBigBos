@@ -14,13 +14,23 @@ function getTodayJakarta(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
 }
 
+const ALASAN_LABELS: Record<string, string> = {
+  alfa: 'Alfa',
+  pulang: 'Pulang',
+  sakit: 'Sakit',
+  izin: 'Izin'
+};
+
 export default async function DashboardPage() {
   const { user, staff } = await getCurrentStaff();
   if (!user) redirect('/login');
   if (!staff) return <PendingApproval email={user.email || '(email tidak tersedia)'} />;
 
   const isAdmin = staff.role === 'admin';
-  if (!isAdmin && !staff.onboarding_done) {
+  const isGuru = staff.role === 'guru';
+  const seeAllScope = isAdmin || isGuru;
+
+  if (staff.role === 'wali_pamong' && !staff.onboarding_done) {
     redirect('/onboarding');
   }
 
@@ -33,7 +43,7 @@ export default async function DashboardPage() {
     kelasRes,
     staffRes,
     sesiTodayRes,
-    nambalAdminRes
+    nambalAllRes
   ] = await Promise.all([
     supabase.from('ponpes_settings').select('wa_closing').eq('id', 'default').single(),
     supabase
@@ -50,7 +60,7 @@ export default async function DashboardPage() {
       )
       .eq('tanggal', today)
       .order('created_at', { ascending: false }),
-    isAdmin
+    seeAllScope
       ? supabase
           .from('tanggungan_nambal')
           .select(
@@ -68,7 +78,7 @@ export default async function DashboardPage() {
   const staffList = staffRes.data || [];
   const waClosing = settingsRes.data?.wa_closing || 'الحمدلله جزاكم الله خيرا 🙏';
 
-  const scopedSantri = isAdmin
+  const scopedSantri = seeAllScope
     ? activeSantri
     : activeSantri.filter((s) => s.wali_pamong_id === staff.id);
 
@@ -84,9 +94,9 @@ export default async function DashboardPage() {
   let pendingNambal: NambalDashRow[] = [];
   let totalPendingNambal = 0;
 
-  if (isAdmin) {
-    pendingNambal = (nambalAdminRes.data || []) as unknown as NambalDashRow[];
-    totalPendingNambal = nambalAdminRes.count ?? pendingNambal.length;
+  if (seeAllScope) {
+    pendingNambal = (nambalAllRes.data || []) as unknown as NambalDashRow[];
+    totalPendingNambal = nambalAllRes.count ?? pendingNambal.length;
   } else if (scopedSantri.length > 0) {
     const scopedIds = scopedSantri.map((s) => s.id);
     const nambalScopedRes = await supabase
@@ -123,7 +133,7 @@ export default async function DashboardPage() {
     ...k,
     count: scopedSantri.filter((s) => s.kelas_aktif_id === k.id).length
   }));
-  const visibleKelasCounts = isAdmin ? kelasCounts : kelasCounts.filter((k) => k.count > 0);
+  const visibleKelasCounts = seeAllScope ? kelasCounts : kelasCounts.filter((k) => k.count > 0);
 
   const waliCounts = staffList
     .filter((st) => activeSantri.some((s) => s.wali_pamong_id === st.id))
@@ -143,7 +153,7 @@ export default async function DashboardPage() {
           <h1 className="page-title">Assalamu&apos;alaikum, {staff.nama_singkat}</h1>
           <p className="page-subtitle">
             {formatTanggalIndo(today)} |{' '}
-            {isAdmin
+            {seeAllScope
               ? `${activeSantri.length} santri aktif (keseluruhan)`
               : `${scopedSantri.length} santri binaan Anda`}{' '}
             | {todaySessions.length} sesi tercatat hari ini
@@ -153,9 +163,9 @@ export default async function DashboardPage() {
           <Link href="/absensi" className="btn-primary">
             Catat Pengajian &amp; WA
           </Link>
-          {isAdmin ? (
+          {seeAllScope ? (
             <Link href="/santri" className="btn-secondary">
-              Kelola Santri &amp; Rapot
+              {isAdmin ? 'Kelola Santri & Rapot' : 'Santri & Rapot'}
             </Link>
           ) : (
             <>
@@ -171,17 +181,17 @@ export default async function DashboardPage() {
       </section>
 
       {myMissingTtd ? (
-        <section
+        <div
           role="status"
-          className="mt-5 p-4 rounded-[8px] bg-[var(--yellow-tint)] border border-[#d4b100] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className="mt-5 p-4 rounded-[8px] bg-[var(--yellow-tint)] border border-[#8f7300] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         >
           <p className="m-0 text-sm font-medium text-[var(--ink)]">
-            Tanda tangan digital Anda belum tersimpan. Simpan satu kali agar otomatis tampil di seluruh rapot santri asuhan Anda.
+            Tanda tangan digital Anda belum tersimpan. Simpan satu kali agar otomatis tampil di seluruh rapot santri binaan Anda.
           </p>
           <Link href="/pengaturan" className="btn-secondary shrink-0">
             Atur Tanda Tangan
           </Link>
-        </section>
+        </div>
       ) : null}
 
       {/* Main Split Layout: Today's Sessions + Urgent Nambal Queue */}
@@ -194,7 +204,7 @@ export default async function DashboardPage() {
                 Salin ulang laporan WA untuk grup pondok kapan saja
               </p>
             </div>
-            <Link href="/absensi?tab=riwayat" className="text-sm font-semibold text-[var(--green)] hover:underline">
+            <Link href="/absensi?tab=riwayat" className="text-sm font-semibold text-[var(--green)] hover:underline whitespace-nowrap">
               Lihat semua riwayat
             </Link>
           </div>
@@ -205,9 +215,9 @@ export default async function DashboardPage() {
                 Belum ada sesi pengajian yang dicatat hari ini.
               </p>
               <p className="m-0 mt-1 text-xs text-[var(--ink-muted)]">
-                Klik tombol Catat Pengajian untuk mulai mengabsen dan membuat teks laporan WA otomatis.
+                Klik tombol Catat Pengajian &amp; WA di atas untuk mulai mengabsen dan membuat teks laporan WA otomatis.
               </p>
-              <Link href="/absensi" className="btn-primary mt-4">
+              <Link href="/absensi" className="btn-secondary mt-4">
                 Mulai Sesi Pertama
               </Link>
             </div>
@@ -258,7 +268,7 @@ export default async function DashboardPage() {
                         {kurangCount > 0 ? (
                           <span className="badge-status status-alfa">Kurang: {kurangCount}</span>
                         ) : (
-                          <span className="badge-status status-hadir">Nihil absen</span>
+                          <span className="badge-status status-hadir">Semua hadir</span>
                         )}
                       </div>
                     </div>
@@ -274,15 +284,15 @@ export default async function DashboardPage() {
           <div className="flex items-center justify-between gap-3 mb-4">
             <div>
               <h2 className="text-lg font-bold m-0">
-                {isAdmin
-                  ? `Antrian Nambal (${totalPendingNambal})`
-                  : `Antrian Nambal Binaan (${totalPendingNambal})`}
+                {seeAllScope
+                  ? `Antrean Nambal (${totalPendingNambal})`
+                  : `Antrean Nambal Binaan (${totalPendingNambal})`}
               </h2>
               <p className="text-xs text-[var(--ink-muted)] m-0 mt-0.5">
                 Halaman bolong otomatis dari absensi pengajian makna
               </p>
             </div>
-            <Link href="/nambal" className="text-sm font-semibold text-[var(--green)] hover:underline">
+            <Link href="/nambal" className="text-sm font-semibold text-[var(--green)] hover:underline whitespace-nowrap">
               Semua
             </Link>
           </div>
@@ -290,7 +300,7 @@ export default async function DashboardPage() {
           {pendingNambal.length === 0 ? (
             <div className="p-5 rounded-[8px] bg-[var(--canvas)] border border-dashed border-[var(--border)] text-center">
               <p className="m-0 text-sm font-medium text-[var(--ink)]">
-                {isAdmin
+                {seeAllScope
                   ? 'Belum ada tanggungan nambal yang menunggu.'
                   : 'Belum ada tanggungan nambal pada santri binaan Anda.'}
               </p>
@@ -303,11 +313,11 @@ export default async function DashboardPage() {
               {pendingNambal.map((item) => (
                 <li
                   key={item.id}
-                  className="p-3 rounded-[8px] border border-[var(--border-soft)] flex items-center justify-between gap-3"
+                  className="p-3 rounded-[8px] border border-[var(--border-soft)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                 >
                   <div className="min-w-0">
                     <Link
-                      href={`/santri/${item.santri?.id || ''}`}
+                      href={`/santri/${item.santri?.id || ''}?tab=nambal`}
                       className="text-sm font-bold text-[var(--ink)] hover:text-[var(--green)] no-underline block truncate"
                     >
                       {item.santri?.nama_lengkap || 'Santri'}
@@ -315,11 +325,15 @@ export default async function DashboardPage() {
                     <div className="text-xs text-[var(--ink-muted)] mt-0.5">
                       {item.kurikulum_kitab?.nama || 'Kitab'} Hal. <strong>{item.halaman_expr}</strong>
                     </div>
-                    <div className="text-xs text-[var(--ink-muted)] mt-0.5 flex items-center gap-2">
+                    <div className="text-xs text-[var(--ink-muted)] mt-1 flex flex-wrap items-center gap-2">
                       <span className={`badge-status status-${item.alasan_absen}`}>
-                        {item.alasan_absen.toUpperCase()}
+                        {ALASAN_LABELS[item.alasan_absen] || item.alasan_absen}
                       </span>
-                      <span>{item.sesi_pengajian?.tanggal || ''}</span>
+                      <span>
+                        {item.sesi_pengajian?.tanggal
+                          ? formatTanggalIndo(item.sesi_pengajian.tanggal)
+                          : ''}
+                      </span>
                     </div>
                   </div>
                   <QuickResolveNambalButton nambalId={item.id} />
@@ -333,16 +347,16 @@ export default async function DashboardPage() {
       {/* Role-aware Bottom Breakdown */}
       <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
         <section className="card-ledger p-5">
-          <h2 className="text-base font-bold m-0 mb-3">
-            {isAdmin ? 'Sebaran Santri per Kelas (Keseluruhan)' : 'Sebaran Santri Binaan per Kelas'}
+          <h2 className="text-lg font-bold m-0 mb-3">
+            {seeAllScope ? 'Sebaran Santri per Kelas (Keseluruhan)' : 'Sebaran Santri Binaan per Kelas'}
           </h2>
           {visibleKelasCounts.length === 0 ? (
             <div className="p-5 rounded-[8px] bg-[var(--canvas)] border border-dashed border-[var(--border)] text-center">
               <p className="m-0 text-sm font-medium text-[var(--ink)]">
                 Anda belum memilih santri binaan.
               </p>
-              <Link href="/onboarding" className="btn-primary mt-3">
-                Pilih Santri Binaan
+              <Link href="/onboarding" className="btn-secondary mt-3">
+                Atur Santri Binaan
               </Link>
             </div>
           ) : (
@@ -350,7 +364,7 @@ export default async function DashboardPage() {
               {visibleKelasCounts.map((k) => (
                 <Link
                   key={k.id}
-                  href={isAdmin ? `/santri?kelas=${k.id}` : `/santri?kelas=${k.id}&wali=${staff.id}`}
+                  href={seeAllScope ? `/santri?kelas=${k.id}` : `/santri?kelas=${k.id}&wali=${staff.id}`}
                   className="p-3.5 rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas)] hover:bg-[var(--green-tint)] transition-colors no-underline text-inherit flex items-center justify-between"
                 >
                   <span className="font-semibold text-sm">{k.label_file}</span>
@@ -363,7 +377,7 @@ export default async function DashboardPage() {
 
         {isAdmin ? (
           <section className="card-ledger p-5">
-            <h2 className="text-base font-bold m-0 mb-3">Sebaran Santri per Wali Pamong</h2>
+            <h2 className="text-lg font-bold m-0 mb-3">Sebaran Santri per Wali Pamong</h2>
             <div className="table-scroll">
               <table className="ledger-table">
                 <thead>
@@ -389,7 +403,7 @@ export default async function DashboardPage() {
                         {w.ttd_data_url ? (
                           <span className="badge-status status-hadir">Tersimpan</span>
                         ) : (
-                          <span className="badge-status status-sakit">Belum Ada</span>
+                          <span className="badge-status status-sakit">Belum ada</span>
                         )}
                       </td>
                     </tr>
@@ -414,13 +428,34 @@ export default async function DashboardPage() {
               </table>
             </div>
           </section>
+        ) : isGuru ? (
+          <section className="card-ledger p-5 flex flex-col justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold m-0 mb-2">Ringkasan Akses Guru</h2>
+              <p className="text-sm text-[var(--ink-muted)] m-0 leading-relaxed">
+                Sebagai Guru / Pengajar, Anda dapat mencatat sesi pengajian untuk semua kelas,
+                menyalin laporan WhatsApp otomatis, serta membantu menandai setoran nambal santri.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <Link href="/absensi" className="btn-secondary text-sm">
+                Absensi &amp; WA
+              </Link>
+              <Link href="/nambal" className="btn-secondary text-sm">
+                Antrean Nambal
+              </Link>
+              <Link href="/santri" className="btn-secondary text-sm">
+                Santri &amp; Rapot
+              </Link>
+            </div>
+          </section>
         ) : (
           <section className="card-ledger p-5">
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-base font-bold m-0">
+              <h2 className="text-lg font-bold m-0">
                 Daftar Santri Binaan Anda ({scopedSantri.length})
               </h2>
-              <Link href="/onboarding" className="text-sm font-semibold text-[var(--green)] hover:underline">
+              <Link href="/onboarding" className="text-sm font-semibold text-[var(--green)] hover:underline whitespace-nowrap">
                 Atur Binaan
               </Link>
             </div>
@@ -432,8 +467,8 @@ export default async function DashboardPage() {
                 <p className="m-0 mt-1 text-xs text-[var(--ink-muted)]">
                   Pilih santri binaan agar Anda bisa langsung mengisi nilai, Pantau Makna, dan mengunduh rapot PDF.
                 </p>
-                <Link href="/onboarding" className="btn-primary mt-3">
-                  Pilih Santri Binaan Sekarang
+                <Link href="/onboarding" className="btn-secondary mt-3">
+                  Atur Santri Binaan
                 </Link>
               </div>
             ) : (
@@ -461,12 +496,20 @@ export default async function DashboardPage() {
                               {klsSekolah}
                             </td>
                             <td style={{ textAlign: 'right' }}>
-                              <Link
-                                href={`/santri/${s.id}`}
-                                className="text-sm font-semibold text-[var(--green)] hover:underline whitespace-nowrap"
-                              >
-                                Rapot
-                              </Link>
+                              <div className="inline-flex items-center gap-3 whitespace-nowrap">
+                                <Link
+                                  href={`/santri/${s.id}`}
+                                  className="inline-flex items-center min-h-[44px] text-sm font-semibold text-[var(--green)] hover:underline"
+                                >
+                                  Rapot
+                                </Link>
+                                <a
+                                  href={`/api/pdf/${encodeURIComponent(s.id)}`}
+                                  className="inline-flex items-center min-h-[44px] text-sm font-semibold text-[var(--ink)] hover:text-[var(--green)] hover:underline"
+                                >
+                                  PDF
+                                </a>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -483,7 +526,7 @@ export default async function DashboardPage() {
                       href={`/santri?wali=${staff.id}`}
                       className="font-semibold text-[var(--green)] hover:underline"
                     >
-                      Lihat semua di Master Santri
+                      Lihat semua di Santri &amp; Rapot
                     </Link>
                   </div>
                 ) : null}

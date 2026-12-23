@@ -4,20 +4,32 @@ import { createClient } from '@/lib/supabase/server';
 import { AppShell } from '@/components/AppShell';
 import { PendingApproval } from '@/components/PendingApproval';
 import { aggregateSantriRapot } from '@/lib/rapot-aggregator';
-import { SantriDetailClient, type SantriNambalItem } from '@/components/SantriDetailClient';
+import {
+  SantriDetailClient,
+  type DetailTab,
+  type SantriNambalItem
+} from '@/components/SantriDetailClient';
 
 export const dynamic = 'force-dynamic';
 
+const VALID_TABS: Set<string> = new Set(['nilai', 'makna', 'nambal', 'biodata']);
+
 export default async function SantriDetailPage({
-  params
+  params,
+  searchParams
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ tab?: string }>;
 }) {
   const { user, staff } = await getCurrentStaff();
   if (!user) redirect('/login');
   if (!staff) return <PendingApproval email={user.email || '(email tidak tersedia)'} />;
 
   const { id } = await params;
+  const sp = searchParams ? await searchParams : {};
+  const initialTab: DetailTab =
+    sp.tab && VALID_TABS.has(sp.tab) ? (sp.tab as DetailTab) : 'nilai';
+
   const supabase = await createClient();
 
   const [aggregated, rawSantriRes, staffRes, absManRes, nambalRes] = await Promise.all([
@@ -50,7 +62,7 @@ export default async function SantriDetailPage({
     <AppShell staff={staff}>
       <SantriDetailClient
         currentStaffRole={staff.role}
-        currentStaffId={staff.id}
+        initialTab={initialTab}
         data={aggregated}
         waliList={staffRes.data || []}
         rawSantriMeta={rawSantriRes.data}

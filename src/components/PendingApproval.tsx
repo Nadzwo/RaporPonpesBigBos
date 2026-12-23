@@ -7,19 +7,31 @@ import { CopyIcon, LogoutIcon } from '@/components/Icons';
 
 export function PendingApproval({ email }: { email: string }) {
   const router = useRouter();
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [signingOut, setSigningOut] = useState(false);
 
   async function handleCopy() {
-    await navigator.clipboard.writeText(email);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(email);
+      setCopyState('copied');
+      window.setTimeout(() => setCopyState('idle'), 2000);
+    } catch {
+      setCopyState('error');
+      window.setTimeout(() => setCopyState('idle'), 3000);
+    }
   }
 
   async function handleSignOut() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push('/login');
-    router.refresh();
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+      router.push('/login');
+      router.refresh();
+    } catch {
+      setSigningOut(false);
+    }
   }
 
   return (
@@ -35,10 +47,11 @@ export function PendingApproval({ email }: { email: string }) {
           height={64}
           className="w-16 h-16 object-contain mb-4"
         />
-        <h1 className="page-title">Akses Akun Dinonaktifkan</h1>
+        <h1 className="page-title">Akses Akun Belum Tersedia</h1>
         <p className="mt-3 text-sm text-[var(--ink-muted)] leading-relaxed">
-          Akun Google Anda sedang dinonaktifkan oleh Admin Ponpes BIG. Hubungi Admin pondok jika
-          akun ini perlu diaktifkan kembali.
+          Akun Google Anda mungkin sedang dinonaktifkan oleh Admin Ponpes BIG, atau koneksi ke
+          server sedang mengalami gangguan sementara. Silakan muat ulang atau hubungi Admin pondok
+          jika akun ini perlu diaktifkan kembali.
         </p>
 
         <div className="mt-4 p-3 rounded-[6px] bg-[var(--surface-subtle)] border border-[var(--border-soft)] flex items-center justify-between gap-2">
@@ -46,21 +59,35 @@ export function PendingApproval({ email }: { email: string }) {
           <button
             type="button"
             onClick={handleCopy}
-            className="btn-secondary min-h-[38px] px-3 text-xs shrink-0"
+            className="btn-secondary px-3 text-xs shrink-0"
           >
             <CopyIcon size={16} />
-            <span>{copied ? 'Disalin' : 'Salin'}</span>
+            <span>{copyState === 'copied' ? 'Disalin' : copyState === 'error' ? 'Gagal' : 'Salin'}</span>
           </button>
         </div>
 
+        {copyState === 'error' ? (
+          <p className="mt-2 text-xs text-[var(--danger-text)]">
+            Tidak dapat menyalin otomatis. Silakan salin alamat email di atas secara manual.
+          </p>
+        ) : null}
+
         <p className="mt-3 text-xs text-[var(--ink-muted)]">
-          Jika Anda menggunakan akun Google lain, silakan keluar lalu login dengan akun yang aktif.
+          Jika Anda menggunakan akun Google lain, silakan keluar lalu masuk dengan akun yang aktif.
         </p>
 
-        <div className="mt-6 flex gap-3">
-          <button type="button" onClick={handleSignOut} className="btn-secondary flex-1">
+        <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
+          <button type="button" onClick={() => router.refresh()} className="btn-primary flex-1">
+            Muat Ulang
+          </button>
+          <button
+            type="button"
+            disabled={signingOut}
+            onClick={handleSignOut}
+            className="btn-secondary flex-1"
+          >
             <LogoutIcon size={18} />
-            <span>Keluar &amp; Ganti Akun</span>
+            <span>{signingOut ? 'Keluar...' : 'Keluar & Ganti Akun'}</span>
           </button>
         </div>
       </main>

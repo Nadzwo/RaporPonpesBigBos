@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { StaffMember } from '@/types/db';
@@ -48,6 +48,7 @@ export function OnboardingClient({
     santriList.filter((s) => s.wali_pamong_id === staff.id).map((s) => s.id)
   );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const [showTray, setShowTray] = useState(false);
 
   const [search, setSearch] = useState('');
   const [filterKelas, setFilterKelas] = useState('');
@@ -58,17 +59,31 @@ export function OnboardingClient({
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const errorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (errorMsg && errorRef.current) {
+      errorRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      errorRef.current.focus();
+    }
+  }, [errorMsg]);
 
   const legacySantriIds = useMemo(() => {
     if (!legacyStaffId) return new Set<string>();
     return new Set(santriList.filter((s) => s.wali_pamong_id === legacyStaffId).map((s) => s.id));
   }, [legacyStaffId, santriList]);
 
+  const selectedSantriItems = useMemo(() => {
+    return santriList.filter((s) => selectedSet.has(s.id));
+  }, [santriList, selectedSet]);
+
   function handleSelectLegacy(nextLegacyId: string) {
     setLegacyStaffId(nextLegacyId);
     const ownedByMe = santriList.filter((s) => s.wali_pamong_id === staff.id).map((s) => s.id);
     if (!nextLegacyId) {
       setSelectedIds(ownedByMe);
+      setNamaSingkat(staff.nama_singkat);
+      setNamaLengkap(staff.nama_lengkap);
       return;
     }
     const legacyOwned = santriList.filter((s) => s.wali_pamong_id === nextLegacyId);
@@ -142,7 +157,7 @@ export function OnboardingClient({
       });
       const json = await res.json();
       if (!res.ok) {
-        setErrorMsg(json.error || 'Gagal menyimpan status setup.');
+        setErrorMsg(json.error || 'Gagal menyimpan status pengaturan awal.');
         setSaving(false);
         return;
       }
@@ -190,7 +205,7 @@ export function OnboardingClient({
   const unassignedCount = santriList.filter((s) => !s.wali_pamong_id).length;
 
   return (
-    <div className="space-y-6 pb-24">
+    <div id="onboarding-top" className="space-y-6 pb-44 md:pb-28">
       <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[var(--border-soft)]">
         <div>
           <h1 className="page-title">
@@ -202,23 +217,21 @@ export function OnboardingClient({
               : 'Tambahkan atau ubah daftar santri binaan yang tampil di ringkasan pribadi Anda.'}
           </p>
         </div>
-        <div className="shrink-0">
-          {isFirstTime ? (
-            <button type="button" disabled={saving} onClick={handleSkip} className="btn-secondary">
-              Lewati Dulu
-            </button>
-          ) : (
+        {!isFirstTime ? (
+          <div className="shrink-0">
             <Link href="/" className="btn-secondary">
               Kembali ke Ringkasan
             </Link>
-          )}
-        </div>
+          </div>
+        ) : null}
       </section>
 
       {errorMsg ? (
         <div
+          ref={errorRef}
+          tabIndex={-1}
           role="alert"
-          className="p-3.5 rounded-[6px] text-sm font-medium bg-[var(--danger-bg)] text-[var(--danger-text)] border border-[var(--danger-text)]"
+          className="p-3.5 rounded-[6px] text-sm font-medium bg-[var(--danger-bg)] text-[var(--danger-text)] border border-[var(--danger-text)] outline-none"
         >
           {errorMsg}
         </div>
@@ -226,7 +239,7 @@ export function OnboardingClient({
 
       {/* Step 1: Profile */}
       <section className="card-ledger p-5 space-y-4">
-        <h2 className="text-base font-bold m-0">1. Profil Singkat Anda</h2>
+        <h2 className="text-lg font-bold m-0">1. Profil Singkat Anda</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="ob-singkat" className="field-label">
@@ -259,13 +272,13 @@ export function OnboardingClient({
       {!isAdmin && legacyUnlinkedWali.length > 0 ? (
         <section
           className="p-5 rounded-[8px] space-y-3"
-          style={{ background: 'var(--yellow-tint)', border: '1px solid #d4b100' }}
+          style={{ background: 'var(--yellow-tint)', border: '1px solid #8f7300' }}
         >
           <div>
-            <h2 className="text-base font-bold m-0 text-[var(--ink)]">
+            <h2 className="text-lg font-bold m-0 text-[var(--ink)]">
               Sudah terdaftar sebagai Wali Pamong di data lama?
             </h2>
-            <p className="text-xs text-[var(--ink)] m-0 mt-1 opacity-90">
+            <p className="text-xs text-[var(--ink)] m-0 mt-1">
               Pilih nama Anda di bawah ini agar seluruh santri binaan dan riwayat lama langsung
               terhubung ke akun Google Anda tanpa membuat profil ganda.
             </p>
@@ -292,191 +305,245 @@ export function OnboardingClient({
       ) : null}
 
       {/* Step 2: Santri Binaan Selection */}
-      <section className="card-ledger p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold m-0">2. Pilih Santri Binaan Anda</h2>
-            <p className="text-xs text-[var(--ink-muted)] m-0 mt-0.5">
-              Saat ini ada {unassignedCount} santri belum memiliki wali pamong dari total {santriList.length} santri aktif.
-            </p>
-          </div>
-          <span className="badge-status status-hadir self-start sm:self-auto">
-            {selectedIds.length} dipilih
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="sm:col-span-2">
-            <label htmlFor="ob-search" className="field-label">Cari Santri</label>
-            <input
-              id="ob-search"
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Ketik nama lengkap atau panggilan..."
-              className="field-input"
-            />
-          </div>
-          <div>
-            <label htmlFor="ob-kelas" className="field-label">Kelas Ngaji</label>
-            <select
-              id="ob-kelas"
-              value={filterKelas}
-              onChange={(e) => setFilterKelas(e.target.value)}
-              className="field-select"
-            >
-              <option value="">Semua Kelas</option>
-              {kelasList.map((k) => (
-                <option key={k.id} value={k.id}>{k.label_file}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="ob-jk" className="field-label">Putra / Putri</label>
-            <select
-              id="ob-jk"
-              value={filterGender}
-              onChange={(e) => setFilterGender(e.target.value)}
-              className="field-select"
-            >
-              <option value="">Semua</option>
-              <option value="L">Putra (L)</option>
-              <option value="P">Putri (P)</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <label className="inline-flex items-center gap-2 text-sm text-[var(--ink)] cursor-pointer select-none min-h-[36px]">
-            <input
-              type="checkbox"
-              checked={onlyAvailable}
-              onChange={(e) => setOnlyAvailable(e.target.checked)}
-              className="w-4 h-4 accent-[var(--green)]"
-            />
-            <span>Tampilkan yang belum punya wali &amp; binaan saya saja</span>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={selectAllVisible}
-              disabled={paginatedSantri.length === 0}
-              className="btn-secondary min-h-[36px] px-3 text-xs"
-            >
-              Pilih halaman ini ({paginatedSantri.filter(isSelectable).length})
-            </button>
-            <button
-              type="button"
-              onClick={clearVisible}
-              disabled={paginatedSantri.length === 0}
-              className="btn-secondary min-h-[36px] px-3 text-xs"
-            >
-              Bersihkan halaman ini
-            </button>
-          </div>
-        </div>
-
-        {filteredSantri.length === 0 ? (
-          <div className="p-6 rounded-[8px] bg-[var(--canvas)] border border-dashed border-[var(--border)] text-center">
-            <p className="m-0 text-sm font-semibold text-[var(--ink)]">
-              Tidak ada santri yang cocok dengan filter saat ini.
-            </p>
-            <p className="m-0 mt-1 text-xs text-[var(--ink-muted)]">
-              Coba hapus kata kunci pencarian atau matikan centang filter santri tersedia.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {paginatedSantri.map((s) => {
-              const selectable = isSelectable(s);
-              const checked = selectedSet.has(s.id);
-              const fromLegacy = legacySantriIds.has(s.id);
-              return (
-                <label
-                  key={s.id}
-                  className={`flex items-start gap-3 p-3 rounded-[8px] border min-h-[56px] transition-colors ${
-                    !selectable
-                      ? 'bg-[var(--surface-subtle)] border-[var(--border-soft)] opacity-75 cursor-not-allowed'
-                      : checked
-                        ? 'bg-[var(--green-tint)] border-[var(--green)] cursor-pointer'
-                        : 'bg-[var(--canvas)] border-[var(--border-soft)] hover:border-[var(--border)] cursor-pointer'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={!selectable}
-                    onChange={() => toggleSantri(s.id)}
-                    className="w-4 h-4 mt-1 shrink-0 accent-[var(--green)]"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold text-[var(--ink)] leading-snug">
-                      {s.nama_lengkap}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="badge-status status-izin">{s.kelas_label}</span>
-                      {s.kelas_sekolah ? (
-                        <span className="badge-role">Kls {s.kelas_sekolah}</span>
-                      ) : null}
-                      <span className="text-[var(--ink-muted)]">
-                        {s.jenis_kelamin === 'P' ? 'Putri' : 'Putra'}
-                      </span>
-                      {fromLegacy ? (
-                        <span className="badge-status status-pulang">Data lama</span>
-                      ) : !selectable && s.wali_nama ? (
-                        <span className="badge-status status-sakit">Wali: {s.wali_nama}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                </label>
-              );
-            })}
+      <section id="ob-santri-list" className="card-ledger overflow-hidden">
+        <div className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold m-0">2. Pilih Santri Binaan Anda</h2>
+              <p className="text-xs text-[var(--ink-muted)] m-0 mt-0.5">
+                Saat ini ada {unassignedCount} santri belum memiliki wali pamong dari total {santriList.length} santri aktif.
+              </p>
             </div>
-            <div className="-mx-5 -mb-5 mt-4 overflow-hidden rounded-b-[8px]">
-              <PaginationBar
-                totalItems={filteredSantri.length}
-                page={safePage}
-                pageSize={pageSize}
-                onPageChange={setPage}
-                onPageSizeChange={(size) => {
-                  setPageSize(size);
-                  setPage(1);
-                }}
-                itemLabel="santri"
+            <span className="badge-status status-hadir self-start sm:self-auto">
+              {selectedIds.length} dipilih
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="sm:col-span-2">
+              <label htmlFor="ob-search" className="field-label">Cari Santri</label>
+              <input
+                id="ob-search"
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Ketik nama lengkap atau panggilan..."
+                className="field-input"
               />
             </div>
-          </>
-        )}
+            <div>
+              <label htmlFor="ob-kelas" className="field-label">Kelas Ngaji</label>
+              <select
+                id="ob-kelas"
+                value={filterKelas}
+                onChange={(e) => setFilterKelas(e.target.value)}
+                className="field-select"
+              >
+                <option value="">Semua Kelas</option>
+                {kelasList.map((k) => (
+                  <option key={k.id} value={k.id}>{k.label_file}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="ob-jk" className="field-label">Laki-laki / Perempuan</label>
+              <select
+                id="ob-jk"
+                value={filterGender}
+                onChange={(e) => setFilterGender(e.target.value)}
+                className="field-select"
+              >
+                <option value="">Semua</option>
+                <option value="L">Laki-laki (L)</option>
+                <option value="P">Perempuan (P)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="inline-flex items-center gap-2 text-sm text-[var(--ink)] select-none min-h-[44px]">
+              <input
+                type="checkbox"
+                checked={onlyAvailable}
+                onChange={(e) => setOnlyAvailable(e.target.checked)}
+                className="w-4 h-4 accent-[var(--green)]"
+              />
+              <span>Tampilkan yang belum punya wali &amp; binaan saya saja</span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={selectAllVisible}
+                disabled={paginatedSantri.length === 0}
+                className="btn-secondary min-h-[44px] px-3 text-xs"
+              >
+                Pilih halaman ini ({paginatedSantri.filter(isSelectable).length})
+              </button>
+              <button
+                type="button"
+                onClick={clearVisible}
+                disabled={paginatedSantri.length === 0}
+                className="btn-secondary min-h-[44px] px-3 text-xs"
+              >
+                Bersihkan halaman ini
+              </button>
+            </div>
+          </div>
+
+          {filteredSantri.length === 0 ? (
+            <div className="p-6 rounded-[8px] bg-[var(--canvas)] border border-dashed border-[var(--border)] text-center">
+              <p className="m-0 text-sm font-semibold text-[var(--ink)]">
+                Tidak ada santri yang cocok dengan filter saat ini.
+              </p>
+              <p className="m-0 mt-1 text-xs text-[var(--ink-muted)]">
+                Coba hapus kata kunci pencarian atau tampilkan juga santri yang sudah memiliki wali pamong.
+              </p>
+              {onlyAvailable ? (
+                <button
+                  type="button"
+                  onClick={() => setOnlyAvailable(false)}
+                  className="btn-secondary mt-3 text-sm"
+                >
+                  Tampilkan juga santri milik wali lain
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {paginatedSantri.map((s) => {
+                const selectable = isSelectable(s);
+                const checked = selectedSet.has(s.id);
+                const fromLegacy = legacySantriIds.has(s.id);
+                const ownedByOther = Boolean(
+                  s.wali_pamong_id &&
+                    s.wali_pamong_id !== staff.id &&
+                    (!legacyStaffId || s.wali_pamong_id !== legacyStaffId)
+                );
+                return (
+                  <label
+                    key={s.id}
+                    className={`flex items-start gap-3 p-3 rounded-[8px] border min-h-[56px] transition-colors ${
+                      !selectable
+                        ? 'bg-[var(--surface-subtle)] border-[var(--border-soft)] opacity-85 cursor-not-allowed'
+                        : checked
+                          ? 'bg-[var(--green-tint)] border-[var(--green)] cursor-pointer'
+                          : 'bg-[var(--canvas)] border-[var(--border-soft)] hover:border-[var(--border)] cursor-pointer'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!selectable}
+                      onChange={() => toggleSantri(s.id)}
+                      className="w-4 h-4 mt-1 shrink-0 accent-[var(--green)]"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-[var(--ink)] leading-snug">
+                        {s.nama_lengkap}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="badge-meta">{s.kelas_label}</span>
+                        {s.kelas_sekolah ? (
+                          <span className="badge-role">Kls {s.kelas_sekolah}</span>
+                        ) : null}
+                        <span className="text-[var(--ink-muted)]">
+                          {s.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}
+                        </span>
+                        {fromLegacy ? (
+                          <span className="badge-status status-pulang">Data lama</span>
+                        ) : ownedByOther && s.wali_nama ? (
+                          <span className="badge-status status-sakit">Wali: {s.wali_nama}</span>
+                        ) : null}
+                      </div>
+                      {!selectable ? (
+                        <div className="text-xs text-[var(--ink-muted)] mt-1">
+                          Sudah dibina {s.wali_nama || 'wali lain'}. Salah wali? Hubungi Admin.
+                        </div>
+                      ) : null}
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {filteredSantri.length > 0 ? (
+          <PaginationBar
+            totalItems={filteredSantri.length}
+            page={safePage}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+            itemLabel="santri"
+            scrollAnchorId="ob-santri-list"
+          />
+        ) : null}
       </section>
 
-      {/* Sticky Bottom Action Bar */}
-      <div
-        className="fixed left-0 right-0 z-30 bg-white border-t border-[var(--border)] px-4 py-3 bottom-[60px] md:bottom-0"
-        style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}
-      >
-        <div className="ledger-container flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="text-sm font-semibold text-[var(--ink)]">
-            {selectedIds.length} santri binaan dipilih
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {isFirstTime ? (
-              <button type="button" disabled={saving} onClick={handleSkip} className="btn-secondary flex-1 sm:flex-none">
-                Lewati Dulu
+      {/* Sticky Bottom Action Bar with Expandable Selection Tray */}
+      <div className="onboarding-sticky-bar">
+        <div className="ledger-container space-y-2.5">
+          {showTray && selectedSantriItems.length > 0 ? (
+            <div className="max-h-36 overflow-y-auto pb-2 border-b border-[var(--border-soft)] flex flex-wrap gap-1.5">
+              {selectedSantriItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => toggleSantri(item.id)}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-[6px] bg-[var(--green-tint)] border border-[var(--green)] text-xs font-semibold text-[var(--green-hover)]"
+                  aria-label={`Hapus ${item.nama_lengkap} dari pilihan`}
+                >
+                  <span>{item.nama_panggilan}</span>
+                  <span aria-hidden="true">&times;</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center justify-between sm:justify-start gap-2">
+              <span className="text-sm font-semibold text-[var(--ink)]">
+                {selectedIds.length} santri dipilih
+              </span>
+              {selectedIds.length > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={showTray}
+                  onClick={() => setShowTray((v) => !v)}
+                  className="text-xs font-semibold text-[var(--green)] underline min-h-[36px] px-1"
+                >
+                  {showTray ? 'Tutup Pilihan' : 'Lihat Pilihan'}
+                </button>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {isFirstTime ? (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSkip}
+                  className="btn-secondary flex-1 sm:flex-none"
+                >
+                  Lewati Dulu
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="btn-primary flex-1 sm:flex-none"
+              >
+                {saving
+                  ? 'Menyimpan...'
+                  : isFirstTime
+                    ? 'Simpan & Buka Ringkasan'
+                    : 'Simpan Perubahan Binaan'}
               </button>
-            ) : null}
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleSave}
-              className="btn-primary flex-1 sm:flex-none"
-            >
-              {saving
-                ? 'Menyimpan...'
-                : isFirstTime
-                  ? 'Simpan & Masuk ke Dashboard'
-                  : 'Simpan Perubahan Binaan'}
-            </button>
+            </div>
           </div>
         </div>
       </div>

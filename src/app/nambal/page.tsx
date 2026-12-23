@@ -34,6 +34,8 @@ export default async function NambalPage() {
         </p>
       </div>
       <NambalClient
+        currentStaffId={staff.id}
+        currentStaffRole={staff.role}
         initialRows={(nambalRes.data || []) as unknown as NambalRow[]}
         kelasList={kelasRes.data || []}
         staffList={staffRes.data || []}

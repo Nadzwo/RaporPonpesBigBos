@@ -6,7 +6,8 @@ export function PaginationBar({
   pageSize,
   onPageChange,
   onPageSizeChange,
-  itemLabel = 'santri'
+  itemLabel = 'santri',
+  scrollAnchorId
 }: {
   totalItems: number;
   page: number;
@@ -14,6 +15,7 @@ export function PaginationBar({
   onPageChange: (nextPage: number) => void;
   onPageSizeChange?: (nextSize: number) => void;
   itemLabel?: string;
+  scrollAnchorId?: string;
 }) {
   if (totalItems === 0) return null;
 
@@ -22,11 +24,27 @@ export function PaginationBar({
   const start = (safePage - 1) * pageSize + 1;
   const end = Math.min(totalItems, safePage * pageSize);
 
+  function goToPage(nextPage: number) {
+    onPageChange(nextPage);
+    if (typeof window === 'undefined') return;
+    if (scrollAnchorId) {
+      const el = document.getElementById(scrollAnchorId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+    if (window.scrollY > 320) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
   return (
     <div className="p-3.5 border-t border-[var(--border-soft)] bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div className="text-xs text-[var(--ink-muted)] font-medium">
-        Menampilkan <strong className="text-[var(--ink)]">{start}-{end}</strong> dari{' '}
-        <strong className="text-[var(--ink)]">{totalItems}</strong> {itemLabel}
+        Menampilkan{' '}
+        <strong className="text-[var(--ink)]">{start === end ? start : `${start}-${end}`}</strong>{' '}
+        dari <strong className="text-[var(--ink)]">{totalItems}</strong> {itemLabel}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -37,7 +55,7 @@ export function PaginationBar({
               aria-label="Jumlah data per halaman"
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="field-select min-h-[38px] py-1 px-2 text-xs w-auto"
+              className="field-select min-h-[44px] py-1 px-2 text-xs w-auto"
             >
               <option value={10}>10</option>
               <option value={25}>25</option>
@@ -49,8 +67,8 @@ export function PaginationBar({
         <button
           type="button"
           disabled={safePage <= 1}
-          onClick={() => onPageChange(safePage - 1)}
-          className="btn-secondary min-h-[40px] px-3 text-xs"
+          onClick={() => goToPage(safePage - 1)}
+          className="btn-secondary min-h-[44px] px-3 text-xs"
         >
           Sebelumnya
         </button>
@@ -62,8 +80,8 @@ export function PaginationBar({
         <button
           type="button"
           disabled={safePage >= totalPages}
-          onClick={() => onPageChange(safePage + 1)}
-          className="btn-secondary min-h-[40px] px-3 text-xs"
+          onClick={() => goToPage(safePage + 1)}
+          className="btn-secondary min-h-[44px] px-3 text-xs"
         >
           Berikutnya
         </button>

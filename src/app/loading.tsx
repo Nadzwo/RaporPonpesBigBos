@@ -66,6 +66,15 @@ export default function Loading() {
           </div>
         </div>
       </main>
+
+      <nav aria-hidden="true" className="mobile-bottom-nav">
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="min-h-[60px] flex flex-col items-center justify-center gap-1.5">
+            <div className="skeleton-block w-5 h-5" />
+            <div className="skeleton-block w-10 h-2.5" />
+          </div>
+        ))}
+      </nav>
     </div>
   );
 }

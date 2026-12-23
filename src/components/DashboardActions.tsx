@@ -5,19 +5,29 @@ import { useRouter } from 'next/navigation';
 import { CopyIcon } from '@/components/Icons';
 
 export function CopyWaButton({ text, label = 'Salin Laporan WA' }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<'idle' | 'copied' | 'error'>('idle');
 
   async function handleCopy() {
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(text);
+      setState('copied');
+      window.setTimeout(() => setState('idle'), 2000);
+    } catch {
+      setState('error');
+      window.setTimeout(() => setState('idle'), 3000);
+    }
   }
 
   return (
-    <button type="button" onClick={handleCopy} className="btn-secondary min-h-[40px] px-3 text-sm">
-      <CopyIcon size={16} />
-      <span>{copied ? 'Tersalin' : label}</span>
-    </button>
+    <div className="flex flex-col items-end gap-1">
+      <button type="button" onClick={handleCopy} className="btn-secondary px-3 text-sm shrink-0">
+        <CopyIcon size={16} />
+        <span>{state === 'copied' ? 'Tersalin' : state === 'error' ? 'Gagal Salin' : label}</span>
+      </button>
+      {state === 'error' ? (
+        <span className="text-xs text-[var(--danger-text)]">Salin lewat halaman Absensi</span>
+      ) : null}
+    </div>
   );
 }
 
@@ -49,14 +59,14 @@ export function QuickResolveNambalButton({ nambalId }: { nambalId: string }) {
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex flex-col items-end gap-1 shrink-0">
       <button
         type="button"
         onClick={handleResolve}
         disabled={busy}
-        className="btn-primary min-h-[40px] px-3 text-sm"
+        className="btn-secondary px-3 text-sm"
       >
-        {busy ? 'Menyimpan...' : 'Sudah Nambal'}
+        {busy ? 'Menyimpan...' : 'Tandai Selesai'}
       </button>
       {error ? <span className="text-xs text-[var(--danger-text)]">{error}</span> : null}
     </div>

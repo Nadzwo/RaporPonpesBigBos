@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import JSZip from 'jszip';
 import type { StaffRole } from '@/types/db';
 import { DownloadIcon } from '@/components/Icons';
 import { PaginationBar } from '@/components/PaginationBar';
+import { ModalDialog } from '@/components/ModalDialog';
+import { ToastRegion, useToast } from '@/components/ToastRegion';
 
 export interface SantriListItem {
   id: string;
@@ -34,6 +36,36 @@ interface ParsedImportRow {
   nis: string;
 }
 
+function splitDelimitedLine(line: string, sep: string): string[] {
+  const fields: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === sep) {
+      fields.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
+}
+
 function parseBulkText(raw: string): ParsedImportRow[] {
   const lines = raw
     .split(/\r?\n/)
@@ -45,7 +77,7 @@ function parseBulkText(raw: string): ParsedImportRow[] {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const sep = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',';
-    const cols = line.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
+    const cols = splitDelimitedLine(line, sep);
     if (cols.length === 0 || !cols[0]) continue;
     // Skip header row
     if (i === 0 && /nama\s*lengkap|^nama$/i.test(cols[0])) continue;
@@ -81,6 +113,7 @@ export function SantriListClient({
 }) {
   const router = useRouter();
   const isAdmin = currentStaffRole === 'admin';
+  const { toast, notify, dismiss } = useToast(4500);
   const [santriRows, setSantriRows] = useState<SantriListItem[]>(initialSantri);
   useEffect(() => {
     setSantriRows(initialSantri);
@@ -133,21 +166,13 @@ export function SantriListClient({
   // Batch ZIP state
   const [zipBusy, setZipBusy] = useState(false);
   const [zipProgress, setZipProgress] = useState({ done: 0, total: 0 });
-
-  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'error' } | null>(null);
+  const zipAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowAdd(false);
-        setShowImport(false);
-        if (!editBusy) setEditingSantri(null);
-        if (!deleteBusy) setDeletingSantri(null);
-      }
+    return () => {
+      zipAbortRef.current?.abort();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [editBusy, deleteBusy]);
+  }, []);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -181,10 +206,13 @@ export function SantriListClient({
 
   const parsedImport = useMemo(() => parseBulkText(importRaw), [importRaw]);
 
-  function notify(text: string, tone: 'ok' | 'error' = 'ok') {
-    setToast({ text, tone });
-    window.setTimeout(() => setToast(null), 4500);
-  }
+  const isEmptyNewWali =
+    currentStaffRole === 'wali_pamong' &&
+    filterWali === currentStaffId &&
+    !search.trim() &&
+    !filterKelas &&
+    !filterGender &&
+    filtered.length === 0;
 
   async function handleAddSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -211,6 +239,33 @@ export function SantriListClient({
       if (!res.ok) {
         notify(json.error || 'Gagal menambah santri.', 'error');
         return;
+      }
+      if (json.data?.id) {
+        const created = json.data;
+        const kelasLabel =
+          kelasList.find((k) => k.id === created.kelas_aktif_id)?.label_file ||
+          created.kelas_aktif_id;
+        const waliNama = created.wali_pamong_id
+          ? waliList.find((w) => w.id === created.wali_pamong_id)?.nama_singkat || ''
+          : '';
+        const newItem: SantriListItem = {
+          id: created.id,
+          nis: created.nis || '',
+          nama_lengkap: created.nama_lengkap,
+          nama_panggilan: created.nama_panggilan || created.nama_lengkap.split(' ')[0],
+          jenis_kelamin: created.jenis_kelamin,
+          kelas_aktif_id: created.kelas_aktif_id,
+          wali_pamong_id: created.wali_pamong_id || null,
+          tanggal_masuk: created.tanggal_masuk || '',
+          status: created.status || 'aktif',
+          pending_nambal: 0,
+          alquran_percent: 0,
+          wali_nama: waliNama,
+          kelas_label: kelasLabel
+        };
+        setSantriRows((prev) =>
+          [...prev, newItem].sort((a, b) => a.nama_lengkap.localeCompare(b.nama_lengkap))
+        );
       }
       setShowAdd(false);
       setAddNama('');
@@ -270,7 +325,9 @@ export function SantriListClient({
         notify(json.error || 'Gagal memperbarui data santri.', 'error');
         return;
       }
-      const nextKelasLabel = kelasList.find((k) => k.id === editForm.kelas_aktif_id)?.label_file || editForm.kelas_aktif_id;
+      const nextKelasLabel =
+        kelasList.find((k) => k.id === editForm.kelas_aktif_id)?.label_file ||
+        editForm.kelas_aktif_id;
       const nextWaliNama = editForm.wali_pamong_id
         ? waliList.find((w) => w.id === editForm.wali_pamong_id)?.nama_singkat || ''
         : '';
@@ -327,9 +384,14 @@ export function SantriListClient({
 
   async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const text = await file.text();
-    setImportRaw(text);
+    try {
+      const text = await file.text();
+      setImportRaw(text);
+    } catch {
+      notify('Gagal membaca berkas CSV.', 'error');
+    }
   }
 
   async function handleImportSubmit() {
@@ -351,7 +413,7 @@ export function SantriListClient({
       }
       setShowImport(false);
       setImportRaw('');
-      notify(`Import selesai: ${json.inserted} ditambahkan, ${json.updated} diperbarui.`);
+      notify(`Impor selesai: ${json.inserted} ditambahkan, ${json.updated} diperbarui.`);
       router.refresh();
     } catch {
       notify('Gagal menghubungi server.', 'error');
@@ -360,24 +422,44 @@ export function SantriListClient({
     }
   }
 
+  function handleCancelZip() {
+    zipAbortRef.current?.abort();
+    zipAbortRef.current = null;
+  }
+
   async function handleBatchZip() {
     if (filtered.length === 0) {
       notify('Tidak ada santri pada filter saat ini.', 'error');
       return;
     }
+    const targetList = [...filtered];
+    const snapshotTag =
+      filterKelas ||
+      (filterWali === '__unassigned__'
+        ? 'TanpaWali'
+        : filterWali
+          ? waliList.find((w) => w.id === filterWali)?.nama_singkat
+          : 'Semua') ||
+      'Semua';
+    const controller = new AbortController();
+    zipAbortRef.current = controller;
+
     setZipBusy(true);
-    setZipProgress({ done: 0, total: filtered.length });
+    setZipProgress({ done: 0, total: targetList.length });
     const zip = new JSZip();
-    const queue = [...filtered];
+    const queue = [...targetList];
     let done = 0;
     let failed = 0;
 
     async function worker() {
       while (queue.length > 0) {
+        if (controller.signal.aborted) break;
         const s = queue.shift();
         if (!s) break;
         try {
-          const res = await fetch(`/api/pdf/${encodeURIComponent(s.id)}`);
+          const res = await fetch(`/api/pdf/${encodeURIComponent(s.id)}`, {
+            signal: controller.signal
+          });
           if (!res.ok) {
             failed += 1;
           } else {
@@ -387,19 +469,27 @@ export function SantriListClient({
             const blob = await res.blob();
             zip.file(name, blob);
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') break;
           failed += 1;
         }
         done += 1;
-        setZipProgress({ done, total: filtered.length });
+        setZipProgress({ done, total: targetList.length });
       }
     }
 
     await Promise.all([worker(), worker()]);
+    zipAbortRef.current = null;
+
+    if (controller.signal.aborted) {
+      setZipBusy(false);
+      notify('Unduh ZIP dibatalkan.');
+      return;
+    }
 
     if (done - failed === 0) {
       setZipBusy(false);
-      notify('Gagal membuat file PDF batch.', 'error');
+      notify('Gagal membuat berkas PDF ZIP.', 'error');
       return;
     }
 
@@ -407,8 +497,7 @@ export function SantriListClient({
     const url = URL.createObjectURL(zipBlob);
     const a = document.createElement('a');
     a.href = url;
-    const tag = filterKelas || (filterWali ? waliList.find((w) => w.id === filterWali)?.nama_singkat : 'Semua') || 'Semua';
-    a.download = `Rapot_Ponpes_BIG_${tag}.zip`;
+    a.download = `Rapot_Ponpes_BIG_${snapshotTag}.zip`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -417,31 +506,39 @@ export function SantriListClient({
     notify(
       failed > 0
         ? `ZIP diunduh (${done - failed} berhasil, ${failed} gagal).`
-        : `ZIP berisi ${done} rapot PDF berhasil diunduh.`
+        : `ZIP berisi ${done} rapot PDF berhasil diunduh.`,
+      failed > 0 ? 'error' : 'ok'
     );
   }
 
   return (
-    <div className="space-y-5">
+    <div id="santri-list-top" className="space-y-5">
       {/* Top Action Bar */}
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => setShowAdd(true)} className="btn-primary">
           + Tambah Santri
         </button>
         <button type="button" onClick={() => setShowImport(true)} className="btn-secondary">
-          Import Massal (CSV / Excel)
+          Impor Massal (CSV / Excel)
         </button>
-        <Link href="/onboarding" className="btn-secondary">
-          Atur Santri Binaan
-        </Link>
-        <button type="button" disabled={zipBusy || filtered.length === 0} onClick={handleBatchZip} className="btn-secondary">
+        <button
+          type="button"
+          disabled={zipBusy || filtered.length === 0}
+          onClick={() => void handleBatchZip()}
+          className="btn-secondary"
+        >
           <DownloadIcon size={18} />
           <span>
             {zipBusy
               ? `Membuat ZIP (${zipProgress.done}/${zipProgress.total})...`
-              : `Unduh Batch ZIP (${filtered.length})`}
+              : `Unduh ZIP Rapot (${filtered.length})`}
           </span>
         </button>
+        {zipBusy ? (
+          <button type="button" onClick={handleCancelZip} className="btn-danger">
+            Batalkan ZIP
+          </button>
+        ) : null}
       </div>
 
       {/* Filters */}
@@ -476,8 +573,8 @@ export function SantriListClient({
             ))}
           </select>
         </div>
-        <div>
-          <label htmlFor="st-jk" className="field-label">L/P &amp; Status</label>
+        <fieldset className="border-0 m-0 p-0">
+          <legend className="field-label">L/P &amp; Status</legend>
           <div className="grid grid-cols-2 gap-1.5">
             <select aria-label="Filter jenis kelamin" value={filterGender} onChange={(e) => setFilterGender(e.target.value)} className="field-select px-2 text-sm">
               <option value="">Semua</option>
@@ -489,101 +586,179 @@ export function SantriListClient({
               <option value="semua">Semua</option>
             </select>
           </div>
-        </div>
+        </fieldset>
       </section>
 
-      {/* Santri Table */}
+      {/* Santri List */}
       <section className="card-ledger overflow-hidden">
-        <div className="p-4 border-b border-[var(--border-soft)] flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold m-0">Daftar Santri ({filtered.length})</h2>
+        <div className="p-4 border-b border-[var(--border-soft)] flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-bold m-0">Daftar Santri ({filtered.length})</h2>
           {filterWali ? (
-            <button type="button" onClick={() => setFilterWali('')} className="text-xs font-semibold text-[var(--green)] underline">
+            <button type="button" onClick={() => setFilterWali('')} className="min-h-[44px] px-2 text-xs font-semibold text-[var(--green)] underline">
               Tampilkan semua wali
             </button>
           ) : null}
         </div>
         {filtered.length === 0 ? (
-          <div className="p-8 text-center text-sm text-[var(--ink-muted)]">
-            Tidak ada santri yang sesuai dengan filter.
+          <div className="p-8 text-center space-y-3">
+            <p className="text-sm font-medium text-[var(--ink)] m-0">
+              {isEmptyNewWali
+                ? 'Anda belum memilih santri binaan.'
+                : 'Tidak ada santri yang sesuai dengan filter.'}
+            </p>
+            {isEmptyNewWali ? (
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link href="/onboarding" className="btn-secondary">
+                  Pilih Santri Binaan
+                </Link>
+                <button type="button" onClick={() => setFilterWali('')} className="btn-secondary">
+                  Lihat Semua Santri Pondok
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
-          <div className="table-scroll">
-            <table className="ledger-table">
-              <thead>
-                <tr>
-                  <th>Nama Santri</th>
-                  <th>Kelas</th>
-                  <th>Wali Pamong</th>
-                  <th>Al-Qur&apos;an</th>
-                  <th>Nambal</th>
-                  <th style={{ textAlign: 'right' }}>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginated.map((s) => (
-                  <tr key={s.id}>
-                    <td>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Link href={`/santri/${s.id}`} className="font-bold text-[var(--ink)] hover:text-[var(--green)] no-underline">
-                          {s.nama_lengkap}
-                        </Link>
-                        {s.status !== 'aktif' ? (
-                          <span className="badge-status bg-[var(--surface-subtle)] text-[var(--ink-muted)] border border-[var(--border-soft)]">
-                            {s.status === 'lulus' ? 'Lulus' : 'Pindah'}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="text-xs text-[var(--ink-muted)]">
-                        Panggilan: {s.nama_panggilan} | {s.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}
+          <>
+            {/* Mobile Stacked Cards */}
+            <div className="md:hidden divide-y divide-[var(--border-soft)]">
+              {paginated.map((s) => (
+                <article key={s.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/santri/${s.id}`}
+                        className="font-bold text-sm text-[var(--ink)] hover:text-[var(--green)] no-underline block"
+                      >
+                        {s.nama_lengkap}
+                      </Link>
+                      <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                        {s.nama_panggilan} | {s.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}
                         {s.nis ? ` | NIS: ${s.nis}` : ''}
                       </div>
-                    </td>
-                    <td>
-                      <span className="badge-role">{s.kelas_label}</span>
-                    </td>
-                    <td className="text-sm font-medium">{s.wali_nama || '-'}</td>
-                    <td className="text-sm font-semibold">{s.alquran_percent}%</td>
-                    <td>
-                      {s.pending_nambal > 0 ? (
-                        <span className="badge-status status-pulang">{s.pending_nambal} bolong</span>
-                      ) : (
-                        <span className="text-xs text-[var(--ink-muted)]">Aman</span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div className="inline-flex flex-wrap justify-end gap-1.5">
-                        <Link href={`/santri/${s.id}`} className="btn-secondary min-h-[38px] px-3 text-xs">
-                          Buka
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(s)}
-                          className="btn-secondary min-h-[38px] px-3 text-xs"
-                        >
-                          Edit
-                        </button>
-                        <a
-                          href={`/api/pdf/${encodeURIComponent(s.id)}`}
-                          className="btn-primary min-h-[38px] px-3 text-xs"
-                        >
-                          PDF
-                        </a>
-                        {isAdmin ? (
+                    </div>
+                    <span className="badge-role shrink-0">{s.kelas_label}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-[var(--ink-muted)]">
+                      Wali: <strong className="text-[var(--ink)]">{s.wali_nama || '-'}</strong>
+                    </span>
+                    <span className="text-[var(--ink-muted)]">
+                      Al-Qur&apos;an (manual): <strong className="text-[var(--ink)]">{s.alquran_percent}%</strong>
+                    </span>
+                    {s.pending_nambal > 0 ? (
+                      <span className="badge-status status-pulang">{s.pending_nambal} bolong</span>
+                    ) : (
+                      <span className="badge-status status-hadir">Nambal aman</span>
+                    )}
+                    {s.status !== 'aktif' ? (
+                      <span className="badge-meta">{s.status === 'lulus' ? 'Lulus' : 'Pindah'}</span>
+                    ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <Link href={`/santri/${s.id}`} className="btn-secondary px-2 text-xs">
+                      Buka
+                    </Link>
+                    <button type="button" onClick={() => openEditModal(s)} className="btn-secondary px-2 text-xs">
+                      Edit
+                    </button>
+                    <a href={`/api/pdf/${encodeURIComponent(s.id)}`} className="btn-secondary px-2 text-xs">
+                      PDF
+                    </a>
+                  </div>
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => setDeletingSantri(s)}
+                      className="btn-danger w-full text-xs"
+                    >
+                      Hapus Santri
+                    </button>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block table-scroll">
+              <table className="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Nama Santri</th>
+                    <th>Kelas</th>
+                    <th>Wali Pamong</th>
+                    <th>Al-Qur&apos;an (manual)</th>
+                    <th>Nambal</th>
+                    <th style={{ textAlign: 'right' }}>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginated.map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Link href={`/santri/${s.id}`} className="font-bold text-[var(--ink)] hover:text-[var(--green)] no-underline">
+                            {s.nama_lengkap}
+                          </Link>
+                          {s.status !== 'aktif' ? (
+                            <span className="badge-meta">
+                              {s.status === 'lulus' ? 'Lulus' : 'Pindah'}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="text-xs text-[var(--ink-muted)]">
+                          Panggilan: {s.nama_panggilan} | {s.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}
+                          {s.nis ? ` | NIS: ${s.nis}` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <span className="badge-role">{s.kelas_label}</span>
+                      </td>
+                      <td className="text-sm font-medium">{s.wali_nama || '-'}</td>
+                      <td className="text-sm font-semibold">{s.alquran_percent}%</td>
+                      <td>
+                        {s.pending_nambal > 0 ? (
+                          <span className="badge-status status-pulang">{s.pending_nambal} bolong</span>
+                        ) : (
+                          <span className="text-xs text-[var(--ink-muted)]">Aman</span>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="inline-flex flex-wrap justify-end gap-1.5">
+                          <Link href={`/santri/${s.id}`} className="btn-secondary px-3 text-xs">
+                            Buka
+                          </Link>
                           <button
                             type="button"
-                            onClick={() => setDeletingSantri(s)}
-                            className="btn-danger min-h-[38px] px-3 text-xs"
+                            onClick={() => openEditModal(s)}
+                            className="btn-secondary px-3 text-xs"
                           >
-                            Hapus
+                            Edit
                           </button>
-                        ) : null}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                          <a
+                            href={`/api/pdf/${encodeURIComponent(s.id)}`}
+                            className="btn-secondary px-3 text-xs"
+                          >
+                            PDF
+                          </a>
+                          {isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingSantri(s)}
+                              className="btn-danger px-3 text-xs"
+                            >
+                              Hapus
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         <PaginationBar
           totalItems={filtered.length}
@@ -595,268 +770,272 @@ export function SantriListClient({
             setPage(1);
           }}
           itemLabel="santri"
+          scrollAnchorId="santri-list-top"
         />
       </section>
 
       {/* Add Santri Modal */}
-      {showAdd ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-santri-title" onClick={() => setShowAdd(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-            <h2 id="add-santri-title" className="text-lg font-bold m-0 mb-4">Tambah Santri Baru</h2>
-            <form onSubmit={handleAddSubmit} className="space-y-3">
-              <div>
-                <label htmlFor="add-nama" className="field-label">Nama Lengkap</label>
-                <input id="add-nama" type="text" required value={addNama} onChange={(e) => setAddNama(e.target.value)} className="field-input" placeholder="Sesuai akta / buku induk" />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="add-panggilan" className="field-label">Nama Panggilan (untuk WA)</label>
-                  <input id="add-panggilan" type="text" value={addPanggilan} onChange={(e) => setAddPanggilan(e.target.value)} className="field-input" placeholder="Otomatis dari nama depan jika kosong" />
-                </div>
-                <div>
-                  <label htmlFor="add-jk" className="field-label">Jenis Kelamin</label>
-                  <select id="add-jk" value={addJk} onChange={(e) => setAddJk(e.target.value as 'L' | 'P')} className="field-select">
-                    <option value="L">Laki-laki</option>
-                    <option value="P">Perempuan</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="add-kelas" className="field-label">Kelas Aktif</label>
-                  <select id="add-kelas" value={addKelas} onChange={(e) => setAddKelas(e.target.value)} className="field-select">
-                    {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="add-wali" className="field-label">Wali Pamong</label>
-                  <select id="add-wali" value={addWali} onChange={(e) => setAddWali(e.target.value)} className="field-select">
-                    <option value="">-- Belum ditentukan --</option>
-                    {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="add-tgl" className="field-label">Tanggal Masuk (opsional)</label>
-                  <input id="add-tgl" type="text" value={addTgl} onChange={(e) => setAddTgl(e.target.value)} className="field-input" placeholder="Contoh: 13 Juli 2026" />
-                </div>
-                <div>
-                  <label htmlFor="add-nis" className="field-label">NIS (opsional)</label>
-                  <input id="add-nis" type="text" value={addNis} onChange={(e) => setAddNis(e.target.value)} className="field-input" placeholder="Nomor induk santri" />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-3">
-                <button type="button" onClick={() => setShowAdd(false)} className="btn-secondary">Batal</button>
-                <button type="submit" disabled={submitting} className="btn-primary">
-                  {submitting ? 'Menyimpan...' : 'Simpan Santri'}
-                </button>
-              </div>
-            </form>
+      <ModalDialog
+        open={showAdd}
+        onClose={() => setShowAdd(false)}
+        titleId="add-santri-title"
+        title="Tambah Santri Baru"
+        busy={submitting}
+      >
+        <form onSubmit={handleAddSubmit} className="space-y-3">
+          <div>
+            <label htmlFor="add-nama" className="field-label">Nama Lengkap</label>
+            <input id="add-nama" type="text" required value={addNama} onChange={(e) => setAddNama(e.target.value)} className="field-input" placeholder="Sesuai akta / buku induk" />
           </div>
-        </div>
-      ) : null}
-
-      {/* Bulk Import Modal */}
-      {showImport ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="imp-santri-title" onClick={() => setShowImport(false)}>
-          <div className="modal-panel max-w-2xl" onClick={(e) => e.stopPropagation()}>
-            <h2 id="imp-santri-title" className="text-lg font-bold m-0">Import Massal Santri (CSV / Copy-Paste Excel)</h2>
-            <p className="text-xs text-[var(--ink-muted)] mt-1 mb-3">
-              Urutan kolom: <strong>Nama Lengkap, Nama Panggilan, L/P, Kelas, Wali Pamong, Tgl Masuk, NIS</strong>. Bisa copy-paste langsung dari Google Sheets / Excel.
-            </p>
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="imp-file" className="field-label">Upload file CSV (opsional)</label>
-                <input id="imp-file" type="file" accept=".csv,.tsv,.txt" onChange={handleCsvFile} className="field-input py-2 text-sm" />
-              </div>
-              <div>
-                <label htmlFor="imp-raw" className="field-label">Atau tempel baris data di sini</label>
-                <textarea
-                  id="imp-raw"
-                  rows={6}
-                  value={importRaw}
-                  onChange={(e) => setImportRaw(e.target.value)}
-                  placeholder={'Nama Lengkap, Panggilan, L/P, Kelas, Wali Pamong, Tanggal Masuk, NIS\nMuhammad Ali, Ali, L, Cepatan, Yuftah, 13 Juli 2026, '}
-                  className="field-textarea text-xs"
-                  style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}
-                />
-              </div>
-
-              {parsedImport.length > 0 ? (
-                <div className="border border-[var(--border-soft)] rounded-[6px] overflow-hidden">
-                  <div className="px-3 py-2 bg-[var(--surface-subtle)] text-xs font-bold">
-                    Preview: {parsedImport.length} baris siap diimpor
-                  </div>
-                  <div className="table-scroll max-h-48">
-                    <table className="ledger-table text-xs">
-                      <thead>
-                        <tr>
-                          <th>Nama Lengkap</th>
-                          <th>Panggilan</th>
-                          <th>L/P</th>
-                          <th>Kelas</th>
-                          <th>Wali</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {parsedImport.slice(0, 15).map((r, i) => (
-                          <tr key={i}>
-                            <td>{r.nama_lengkap}</td>
-                            <td>{r.nama_panggilan || '(otomatis)'}</td>
-                            <td>{r.jenis_kelamin}</td>
-                            <td>{r.kelas}</td>
-                            <td>{r.wali_pamong || '-'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowImport(false)} className="btn-secondary">Batal</button>
-                <button type="button" disabled={importBusy || parsedImport.length === 0} onClick={handleImportSubmit} className="btn-primary">
-                  {importBusy ? 'Mengimpor...' : `Import ${parsedImport.length} Santri`}
-                </button>
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="add-panggilan" className="field-label">Nama Panggilan (untuk WA)</label>
+              <input id="add-panggilan" type="text" value={addPanggilan} onChange={(e) => setAddPanggilan(e.target.value)} className="field-input" placeholder="Otomatis dari nama depan jika kosong" />
+            </div>
+            <div>
+              <label htmlFor="add-jk" className="field-label">Jenis Kelamin</label>
+              <select id="add-jk" value={addJk} onChange={(e) => setAddJk(e.target.value as 'L' | 'P')} className="field-select">
+                <option value="L">Laki-laki</option>
+                <option value="P">Perempuan</option>
+              </select>
             </div>
           </div>
-        </div>
-      ) : null}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="add-kelas" className="field-label">Kelas Aktif</label>
+              <select id="add-kelas" value={addKelas} onChange={(e) => setAddKelas(e.target.value)} className="field-select">
+                {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="add-wali" className="field-label">Wali Pamong</label>
+              <select id="add-wali" value={addWali} onChange={(e) => setAddWali(e.target.value)} className="field-select">
+                <option value="">Belum ada wali pamong</option>
+                {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="add-tgl" className="field-label">Tanggal Masuk (opsional)</label>
+              <input id="add-tgl" type="text" value={addTgl} onChange={(e) => setAddTgl(e.target.value)} className="field-input" placeholder="Contoh: 13 Juli 2026" />
+            </div>
+            <div>
+              <label htmlFor="add-nis" className="field-label">NIS (opsional)</label>
+              <input id="add-nis" type="text" value={addNis} onChange={(e) => setAddNis(e.target.value)} className="field-input" placeholder="Nomor induk santri" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-3">
+            <button type="button" disabled={submitting} onClick={() => setShowAdd(false)} className="btn-secondary">Batal</button>
+            <button type="submit" disabled={submitting} className="btn-primary">
+              {submitting ? 'Menyimpan...' : 'Simpan Santri'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
-      {/* Edit Santri Modal */}
-      {editingSantri ? (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-santri-title"
-          onClick={() => { if (!editBusy) setEditingSantri(null); }}
-        >
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-            <h2 id="edit-santri-title" className="text-lg font-bold m-0 mb-4">Edit Data Santri</h2>
-            <form onSubmit={handleEditSubmit} className="space-y-3">
-              <div>
-                <label htmlFor="edit-nama" className="field-label">Nama Lengkap</label>
-                <input
-                  id="edit-nama"
-                  type="text"
-                  required
-                  value={editForm.nama_lengkap}
-                  onChange={(e) => setEditForm({ ...editForm, nama_lengkap: e.target.value })}
-                  className="field-input"
-                />
+      {/* Bulk Import Modal */}
+      <ModalDialog
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        titleId="imp-santri-title"
+        title="Impor Massal Santri (CSV / Salin-Tempel Excel)"
+        size="lg"
+        busy={importBusy}
+      >
+        <p className="text-xs text-[var(--ink-muted)] mt-0 mb-3">
+          Urutan kolom: <strong>Nama Lengkap, Nama Panggilan, L/P, Kelas, Wali Pamong, Tgl Masuk, NIS</strong>. Bisa salin-tempel langsung dari Google Sheets / Excel.
+        </p>
+        <div className="space-y-3">
+          <div>
+            <label htmlFor="imp-file" className="field-label">Unggah berkas CSV (opsional)</label>
+            <input id="imp-file" type="file" accept=".csv,.tsv,.txt" onChange={handleCsvFile} className="field-input py-2 text-sm" />
+          </div>
+          <div>
+            <label htmlFor="imp-raw" className="field-label">Atau tempel baris data di sini</label>
+            <textarea
+              id="imp-raw"
+              rows={6}
+              value={importRaw}
+              onChange={(e) => setImportRaw(e.target.value)}
+              placeholder={'Nama Lengkap, Panggilan, L/P, Kelas, Wali Pamong, Tanggal Masuk, NIS\nMuhammad Ali, Ali, L, Cepatan, Yuftah, 13 Juli 2026, '}
+              className="field-textarea text-xs"
+              style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}
+            />
+          </div>
+
+          {parsedImport.length > 0 ? (
+            <div className="space-y-2">
+              <div className="p-2.5 rounded-[6px] bg-[var(--yellow-tint)] border border-[#8f7300] text-xs font-medium text-[var(--ink)]">
+                Santri dengan nama sama akan diperbarui biodata dan kelasnya; nilai serta progres lama tidak terhapus.
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-panggilan" className="field-label">Nama Panggilan (untuk WA)</label>
-                  <input
-                    id="edit-panggilan"
-                    type="text"
-                    value={editForm.nama_panggilan}
-                    onChange={(e) => setEditForm({ ...editForm, nama_panggilan: e.target.value })}
-                    className="field-input"
-                  />
+              <div className="border border-[var(--border-soft)] rounded-[6px] overflow-hidden">
+                <div className="px-3 py-2 bg-[var(--surface-subtle)] text-xs font-bold">
+                  Pratinjau: {parsedImport.length} baris siap diimpor
                 </div>
-                <div>
-                  <label htmlFor="edit-jk" className="field-label">Jenis Kelamin</label>
-                  <select
-                    id="edit-jk"
-                    value={editForm.jenis_kelamin}
-                    onChange={(e) => setEditForm({ ...editForm, jenis_kelamin: e.target.value as 'L' | 'P' })}
-                    className="field-select"
-                  >
-                    <option value="L">Laki-laki</option>
-                    <option value="P">Perempuan</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="edit-kelas" className="field-label">Kelas Aktif</label>
-                  <select
-                    id="edit-kelas"
-                    value={editForm.kelas_aktif_id}
-                    onChange={(e) => setEditForm({ ...editForm, kelas_aktif_id: e.target.value })}
-                    className="field-select"
-                  >
-                    {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="edit-wali" className="field-label">Wali Pamong</label>
-                  <select
-                    id="edit-wali"
-                    value={editForm.wali_pamong_id}
-                    onChange={(e) => setEditForm({ ...editForm, wali_pamong_id: e.target.value })}
-                    className="field-select"
-                  >
-                    <option value="">-- Belum ditentukan --</option>
-                    {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
-                  </select>
+                <div className="table-scroll max-h-48">
+                  <table className="ledger-table text-xs">
+                    <thead>
+                      <tr>
+                        <th>Nama Lengkap</th>
+                        <th>Panggilan</th>
+                        <th>L/P</th>
+                        <th>Kelas</th>
+                        <th>Wali</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {parsedImport.slice(0, 15).map((r, i) => (
+                        <tr key={`${r.nama_lengkap}-${i}`}>
+                          <td>{r.nama_lengkap}</td>
+                          <td>{r.nama_panggilan || '(otomatis)'}</td>
+                          <td>{r.jenis_kelamin}</td>
+                          <td>{r.kelas}</td>
+                          <td>{r.wali_pamong || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label htmlFor="edit-status" className="field-label">Status</label>
-                  <select
-                    id="edit-status"
-                    value={editForm.status}
-                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value as 'aktif' | 'lulus' | 'pindah' })}
-                    className="field-select"
-                  >
-                    <option value="aktif">Aktif</option>
-                    <option value="lulus">Lulus</option>
-                    <option value="pindah">Pindah</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="edit-tgl" className="field-label">Tanggal Masuk</label>
-                  <input
-                    id="edit-tgl"
-                    type="text"
-                    value={editForm.tanggal_masuk}
-                    onChange={(e) => setEditForm({ ...editForm, tanggal_masuk: e.target.value })}
-                    className="field-input"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="edit-nis" className="field-label">NIS</label>
-                  <input
-                    id="edit-nis"
-                    type="text"
-                    value={editForm.nis}
-                    onChange={(e) => setEditForm({ ...editForm, nis: e.target.value })}
-                    className="field-input"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-3">
-                <button type="button" disabled={editBusy} onClick={() => setEditingSantri(null)} className="btn-secondary">
-                  Batal
-                </button>
-                <button type="submit" disabled={editBusy} className="btn-primary">
-                  {editBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
-                </button>
-              </div>
-            </form>
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" disabled={importBusy} onClick={() => setShowImport(false)} className="btn-secondary">Batal</button>
+            <button type="button" disabled={importBusy || parsedImport.length === 0} onClick={() => void handleImportSubmit()} className="btn-primary">
+              {importBusy ? 'Mengimpor...' : `Impor ${parsedImport.length} Santri`}
+            </button>
           </div>
         </div>
-      ) : null}
+      </ModalDialog>
+
+      {/* Edit Santri Modal */}
+      <ModalDialog
+        open={Boolean(editingSantri)}
+        onClose={() => setEditingSantri(null)}
+        titleId="edit-santri-title"
+        title="Edit Data Santri"
+        busy={editBusy}
+      >
+        <form onSubmit={handleEditSubmit} className="space-y-3">
+          <div>
+            <label htmlFor="edit-nama" className="field-label">Nama Lengkap</label>
+            <input
+              id="edit-nama"
+              type="text"
+              required
+              value={editForm.nama_lengkap}
+              onChange={(e) => setEditForm({ ...editForm, nama_lengkap: e.target.value })}
+              className="field-input"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-panggilan" className="field-label">Nama Panggilan (untuk WA)</label>
+              <input
+                id="edit-panggilan"
+                type="text"
+                value={editForm.nama_panggilan}
+                onChange={(e) => setEditForm({ ...editForm, nama_panggilan: e.target.value })}
+                className="field-input"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-jk" className="field-label">Jenis Kelamin</label>
+              <select
+                id="edit-jk"
+                value={editForm.jenis_kelamin}
+                onChange={(e) => setEditForm({ ...editForm, jenis_kelamin: e.target.value as 'L' | 'P' })}
+                className="field-select"
+              >
+                <option value="L">Laki-laki</option>
+                <option value="P">Perempuan</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-kelas" className="field-label">Kelas Aktif</label>
+              <select
+                id="edit-kelas"
+                value={editForm.kelas_aktif_id}
+                onChange={(e) => setEditForm({ ...editForm, kelas_aktif_id: e.target.value })}
+                className="field-select"
+              >
+                {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-wali" className="field-label">Wali Pamong</label>
+              <select
+                id="edit-wali"
+                value={editForm.wali_pamong_id}
+                onChange={(e) => setEditForm({ ...editForm, wali_pamong_id: e.target.value })}
+                className="field-select"
+              >
+                <option value="">Belum ada wali pamong</option>
+                {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="edit-status" className="field-label">Status</label>
+              <select
+                id="edit-status"
+                value={editForm.status}
+                onChange={(e) => setEditForm({ ...editForm, status: e.target.value as 'aktif' | 'lulus' | 'pindah' })}
+                className="field-select"
+              >
+                <option value="aktif">Aktif</option>
+                <option value="lulus">Lulus</option>
+                <option value="pindah">Pindah</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-tgl" className="field-label">Tanggal Masuk</label>
+              <input
+                id="edit-tgl"
+                type="text"
+                value={editForm.tanggal_masuk}
+                onChange={(e) => setEditForm({ ...editForm, tanggal_masuk: e.target.value })}
+                className="field-input"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-nis" className="field-label">NIS</label>
+              <input
+                id="edit-nis"
+                type="text"
+                value={editForm.nis}
+                onChange={(e) => setEditForm({ ...editForm, nis: e.target.value })}
+                className="field-input"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-3">
+            <button type="button" disabled={editBusy} onClick={() => setEditingSantri(null)} className="btn-secondary">
+              Batal
+            </button>
+            <button type="submit" disabled={editBusy} className="btn-primary">
+              {editBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Admin Delete Santri Confirmation Modal */}
-      {deletingSantri ? (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="del-santri-title"
-          onClick={() => { if (!deleteBusy) setDeletingSantri(null); }}
-        >
-          <div className="modal-panel max-w-md" onClick={(e) => e.stopPropagation()}>
-            <h2 id="del-santri-title" className="text-lg font-bold m-0 mb-2">Hapus Santri Permanen?</h2>
+      <ModalDialog
+        open={Boolean(deletingSantri)}
+        onClose={() => setDeletingSantri(null)}
+        titleId="del-santri-title"
+        title="Hapus Santri Permanen?"
+        size="sm"
+        busy={deleteBusy}
+      >
+        {deletingSantri ? (
+          <>
             <p className="text-sm text-[var(--ink-muted)] m-0 mb-4 leading-relaxed">
               Anda akan menghapus <strong>{deletingSantri.nama_lengkap}</strong>. Seluruh data nilai, progres Pantau Makna, absensi, dan tanggungan nambal santri ini akan ikut terhapus permanen dan tidak bisa dikembalikan.
             </p>
@@ -864,22 +1043,15 @@ export function SantriListClient({
               <button type="button" disabled={deleteBusy} onClick={() => setDeletingSantri(null)} className="btn-secondary">
                 Batal
               </button>
-              <button type="button" disabled={deleteBusy} onClick={() => handleDeleteSantri(deletingSantri)} className="btn-danger">
+              <button type="button" disabled={deleteBusy} onClick={() => void handleDeleteSantri(deletingSantri)} className="btn-danger">
                 {deleteBusy ? 'Menghapus...' : 'Ya, Hapus Permanen'}
               </button>
             </div>
-          </div>
-        </div>
-      ) : null}
+          </>
+        ) : null}
+      </ModalDialog>
 
-      {toast ? (
-        <div role="status" className="toast-banner" data-tone={toast.tone}>
-          <span>{toast.text}</span>
-          <button type="button" onClick={() => setToast(null)} className="text-white underline text-xs font-semibold shrink-0">
-            Tutup
-          </button>
-        </div>
-      ) : null}
+      <ToastRegion toast={toast} onDismiss={dismiss} />
     </div>
   );
 }

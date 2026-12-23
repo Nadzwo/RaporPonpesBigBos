@@ -10,9 +10,15 @@ export async function GET(request: Request) {
   if (!staff) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
 
   const { searchParams } = new URL(request.url);
-  const limit = Math.min(Number.parseInt(searchParams.get('limit') || '50', 10) || 50, 200);
   const kelasId = searchParams.get('kelasId');
   const month = searchParams.get('month'); // YYYY-MM
+  const hasValidMonth = Boolean(month && /^\d{4}-\d{2}$/.test(month));
+  const maxLimit = hasValidMonth ? 500 : 200;
+  const defaultLimit = hasValidMonth ? 500 : 50;
+  const limit = Math.min(
+    Number.parseInt(searchParams.get('limit') || String(defaultLimit), 10) || defaultLimit,
+    maxLimit
+  );
 
   const supabase = await createClient();
   let query = supabase

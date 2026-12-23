@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
@@ -20,11 +21,11 @@ const ROLE_LABELS: Record<StaffMember['role'], string> = {
 };
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Ringkasan', Icon: HomeIcon },
+  { href: '/', label: 'Ringkasan', shortLabel: 'Ringkasan', Icon: HomeIcon },
   { href: '/absensi', label: 'Absensi & WA', shortLabel: 'Absensi', Icon: AttendanceIcon },
-  { href: '/nambal', label: 'Nambal', Icon: PatchIcon },
-  { href: '/santri', label: 'Santri & Rapot', shortLabel: 'Santri', Icon: SantriIcon },
-  { href: '/pengaturan', label: 'Pengaturan', Icon: SettingsIcon }
+  { href: '/nambal', label: 'Nambal', shortLabel: 'Nambal', Icon: PatchIcon },
+  { href: '/santri', label: 'Santri & Rapot', shortLabel: 'Rapot', Icon: SantriIcon },
+  { href: '/pengaturan', label: 'Pengaturan', shortLabel: 'Atur', Icon: SettingsIcon }
 ];
 
 export function AppShell({
@@ -36,6 +37,7 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [signingOut, setSigningOut] = useState(false);
 
   function isActive(href: string) {
     if (href === '/') return pathname === '/';
@@ -43,10 +45,16 @@ export function AppShell({
   }
 
   async function handleSignOut() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push('/login');
-    router.refresh();
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+      router.push('/login');
+      router.refresh();
+    } catch {
+      setSigningOut(false);
+    }
   }
 
   return (
@@ -103,30 +111,34 @@ export function AppShell({
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <span className="sm:hidden text-xs font-semibold text-[var(--ink)] max-w-[96px] truncate">
+              {staff.nama_singkat}
+            </span>
             <div className="hidden sm:flex flex-col items-end leading-tight mr-1">
               <span className="text-sm font-semibold text-[var(--ink)]">{staff.nama_singkat}</span>
               <span className="badge-role mt-0.5">{ROLE_LABELS[staff.role]}</span>
             </div>
             <button
               type="button"
+              disabled={signingOut}
               onClick={handleSignOut}
               className="btn-secondary px-3 text-sm"
               aria-label="Keluar dari akun"
               title="Keluar"
             >
               <LogoutIcon size={18} />
-              <span className="hidden lg:inline">Keluar</span>
+              <span className="hidden lg:inline">{signingOut ? 'Keluar...' : 'Keluar'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main id="main-content" className="ledger-container app-main flex-1">
+      <main id="main-content" tabIndex={-1} className="ledger-container app-main flex-1 outline-none">
         {children}
       </main>
 
       <nav aria-label="Navigasi bawah" className="mobile-bottom-nav">
-        {NAV_ITEMS.map(({ href, label, shortLabel, Icon }) => {
+        {NAV_ITEMS.map(({ href, shortLabel, Icon }) => {
           const active = isActive(href);
           return (
             <Link
@@ -136,7 +148,7 @@ export function AppShell({
               className="mobile-nav-item"
             >
               <Icon size={20} />
-              <span>{shortLabel || label}</span>
+              <span>{shortLabel}</span>
             </Link>
           );
         })}
