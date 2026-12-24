@@ -33,7 +33,9 @@ export async function PUT(
     if (!nextKelas || !kelasOrder.includes(nextKelas)) {
       return NextResponse.json({ error: 'Santri sudah di jenjang tertinggi atau kelas tujuan tidak valid.' }, { status: 400 });
     }
-    const tglNaik = String(body.tgl_masuk || '').trim() || new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const tglNaik =
+      String(body.tgl_masuk || '').trim() ||
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
     const { error: upErr } = await supabase
       .from('santri')
       .update({ kelas_aktif_id: nextKelas })

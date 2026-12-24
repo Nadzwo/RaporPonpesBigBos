@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import JSZip from 'jszip';
 import type { StaffRole } from '@/types/db';
+import { parseDateToIso } from '@/lib/wa-template';
 import { DownloadIcon } from '@/components/Icons';
 import { PaginationBar } from '@/components/PaginationBar';
 import { ModalDialog } from '@/components/ModalDialog';
@@ -818,7 +819,7 @@ export function SantriListClient({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="add-tgl" className="field-label">Tanggal Masuk (opsional)</label>
-              <input id="add-tgl" type="text" value={addTgl} onChange={(e) => setAddTgl(e.target.value)} className="field-input" placeholder="Contoh: 13 Juli 2026" />
+              <input id="add-tgl" type="date" value={addTgl} onChange={(e) => setAddTgl(e.target.value)} className="field-input" />
             </div>
             <div>
               <label htmlFor="add-nis" className="field-label">NIS (opsional)</label>
@@ -997,11 +998,16 @@ export function SantriListClient({
               <label htmlFor="edit-tgl" className="field-label">Tanggal Masuk</label>
               <input
                 id="edit-tgl"
-                type="text"
-                value={editForm.tanggal_masuk}
+                type="date"
+                value={parseDateToIso(editForm.tanggal_masuk)}
                 onChange={(e) => setEditForm({ ...editForm, tanggal_masuk: e.target.value })}
                 className="field-input"
               />
+              {editForm.tanggal_masuk?.trim() && !parseDateToIso(editForm.tanggal_masuk) ? (
+                <p className="text-xs text-[var(--ink-muted)] mt-1 m-0">
+                  Format lama: {editForm.tanggal_masuk}
+                </p>
+              ) : null}
             </div>
             <div>
               <label htmlFor="edit-nis" className="field-label">NIS</label>

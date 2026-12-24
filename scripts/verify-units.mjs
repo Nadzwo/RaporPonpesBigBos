@@ -8,7 +8,7 @@ import {
   isRangeComplete,
   parsePageRange
 } from '../src/lib/range-parser.ts';
-import { buildWaReport } from '../src/lib/wa-template.ts';
+import { buildWaReport, formatTanggalRapot, parseDateToIso } from '../src/lib/wa-template.ts';
 import { buildPdfFilename } from '../src/lib/filename.ts';
 
 // 1. range-parser tests
@@ -144,5 +144,19 @@ const fn = buildPdfFilename({
   kelasLabel: 'cepatan'
 });
 assert.equal(fn, 'Ust_Ahmad_AISYAH_SYARIFAH_HIDAYATI_Cepatan.pdf');
+
+// 4. date parser & rapot formatter tests
+assert.equal(parseDateToIso('2026-07-13'), '2026-07-13');
+assert.equal(parseDateToIso('13 Juli 2026'), '2026-07-13');
+assert.equal(parseDateToIso('Senin, 21 Desember 2026'), '2026-12-21');
+assert.equal(parseDateToIso('5 Agt 2025'), '2025-08-05');
+assert.equal(parseDateToIso('13/07/2026'), '2026-07-13');
+assert.equal(parseDateToIso('31 Februari 2026'), '');
+assert.equal(parseDateToIso('pertengahan 2024'), '');
+assert.equal(formatTanggalRapot('2026-07-13'), '13 Juli 2026');
+assert.equal(formatTanggalRapot('2026-12-26'), '26 Desember 2026');
+assert.equal(formatTanggalRapot('13 Juli 2026'), '13 Juli 2026');
+assert.equal(formatTanggalRapot('pertengahan 2024'), 'pertengahan 2024');
+assert.equal(formatTanggalRapot(''), '');
 
 console.log('ALL UNIT TESTS PASSED!');

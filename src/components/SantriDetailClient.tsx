@@ -13,7 +13,7 @@ import {
 } from '@/lib/range-parser';
 import type { AggregatedRapotData } from '@/lib/rapot-aggregator';
 import type { StaffRole } from '@/types/db';
-import { formatTanggalIndo } from '@/lib/wa-template';
+import { formatTanggalIndo, parseDateToIso } from '@/lib/wa-template';
 import { DownloadIcon } from '@/components/Icons';
 import { ModalDialog } from '@/components/ModalDialog';
 import { ToastRegion, useToast } from '@/components/ToastRegion';
@@ -771,13 +771,20 @@ export function SantriDetailClient({
                 <label htmlFor="kls-tgl" className="field-label">Tgl Masuk Kelas</label>
                 <input
                   id="kls-tgl"
-                  value={tglMasukKelasDraft[activeKelasDef.id] || ''}
+                  type="date"
+                  value={parseDateToIso(tglMasukKelasDraft[activeKelasDef.id] || '')}
                   onChange={(e) => {
                     setTglMasukKelasDraft({ ...tglMasukKelasDraft, [activeKelasDef.id]: e.target.value });
                     markKelasDirty(activeKelasDef.id);
                   }}
                   className="field-input"
                 />
+                {tglMasukKelasDraft[activeKelasDef.id]?.trim() &&
+                !parseDateToIso(tglMasukKelasDraft[activeKelasDef.id] || '') ? (
+                  <p className="text-xs text-[var(--ink-muted)] mt-1 m-0">
+                    Format lama: {tglMasukKelasDraft[activeKelasDef.id]}
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -1393,88 +1400,275 @@ export function SantriDetailClient({
             ) : null}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="bd-nama" className="field-label">Nama Lengkap</label>
-              <input id="bd-nama" value={profile.nama_lengkap} onChange={(e) => setProfile({ ...profile, nama_lengkap: e.target.value })} className="field-input" />
+          <fieldset className="border-0 m-0 p-0 space-y-3">
+            <legend className="text-sm font-bold text-[var(--ink)] pb-1 border-b border-[var(--border-soft)] w-full">
+              Identitas &amp; Penempatan
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="bd-nama" className="field-label">Nama Lengkap</label>
+                <input id="bd-nama" value={profile.nama_lengkap} onChange={(e) => setProfile({ ...profile, nama_lengkap: e.target.value })} className="field-input" />
+              </div>
+              <div>
+                <label htmlFor="bd-panggil" className="field-label">Nama Panggilan (WA)</label>
+                <input id="bd-panggil" value={profile.nama_panggilan} onChange={(e) => setProfile({ ...profile, nama_panggilan: e.target.value })} className="field-input" />
+              </div>
+              <div>
+                <label htmlFor="bd-nis" className="field-label">NIS</label>
+                <input id="bd-nis" value={profile.nis} onChange={(e) => setProfile({ ...profile, nis: e.target.value })} className="field-input" />
+              </div>
+              <div>
+                <label htmlFor="bd-jk" className="field-label">Jenis Kelamin</label>
+                <select id="bd-jk" value={profile.jenis_kelamin} onChange={(e) => setProfile({ ...profile, jenis_kelamin: e.target.value as 'L' | 'P' })} className="field-select">
+                  <option value="L">Laki-laki</option>
+                  <option value="P">Perempuan</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="bd-goldar" className="field-label">Golongan Darah</label>
+                <select
+                  id="bd-goldar"
+                  value={bio.golonganDarah || ''}
+                  onChange={(e) => setBio({ ...bio, golonganDarah: e.target.value })}
+                  className="field-select"
+                >
+                  <option value="">Belum diisi</option>
+                  <option value="A">A</option>
+                  <option value="B">B</option>
+                  <option value="AB">AB</option>
+                  <option value="O">O</option>
+                  {bio.golonganDarah && !['A', 'B', 'AB', 'O'].includes(bio.golonganDarah) ? (
+                    <option value={bio.golonganDarah}>{bio.golonganDarah}</option>
+                  ) : null}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="bd-kelas" className="field-label">Kelas Aktif</label>
+                <select id="bd-kelas" value={profile.kelas_aktif_id} onChange={(e) => setProfile({ ...profile, kelas_aktif_id: e.target.value })} className="field-select">
+                  {data.kurikulum.kelas.map((k) => <option key={k.id} value={k.id}>{k.labelFile}</option>)}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="bd-kls-sekolah" className="field-label">Kelas Sekolah</label>
+                <input id="bd-kls-sekolah" value={bio.kelasSekolah || ''} onChange={(e) => setBio({ ...bio, kelasSekolah: e.target.value })} className="field-input" placeholder="Mis. 7, 8, 9, 10, 11, 12" />
+              </div>
+              <div>
+                <label htmlFor="bd-wali" className="field-label">Wali Pamong</label>
+                <select id="bd-wali" value={profile.wali_pamong_id || ''} onChange={(e) => setProfile({ ...profile, wali_pamong_id: e.target.value || null })} className="field-select">
+                  <option value="">Belum ada wali pamong</option>
+                  {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="bd-status" className="field-label">Status Santri</label>
+                <select id="bd-status" value={profile.status} onChange={(e) => setProfile({ ...profile, status: e.target.value as 'aktif' | 'lulus' | 'pindah' })} className="field-select">
+                  <option value="aktif">Aktif</option>
+                  <option value="lulus">Lulus</option>
+                  <option value="pindah">Pindah</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label htmlFor="bd-panggil" className="field-label">Nama Panggilan (WA)</label>
-              <input id="bd-panggil" value={profile.nama_panggilan} onChange={(e) => setProfile({ ...profile, nama_panggilan: e.target.value })} className="field-input" />
-            </div>
-            <div>
-              <label htmlFor="bd-nis" className="field-label">NIS</label>
-              <input id="bd-nis" value={profile.nis} onChange={(e) => setProfile({ ...profile, nis: e.target.value })} className="field-input" />
-            </div>
-            <div>
-              <label htmlFor="bd-jk" className="field-label">Jenis Kelamin</label>
-              <select id="bd-jk" value={profile.jenis_kelamin} onChange={(e) => setProfile({ ...profile, jenis_kelamin: e.target.value as 'L' | 'P' })} className="field-select">
-                <option value="L">Laki-laki</option>
-                <option value="P">Perempuan</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="bd-kelas" className="field-label">Kelas Aktif</label>
-              <select id="bd-kelas" value={profile.kelas_aktif_id} onChange={(e) => setProfile({ ...profile, kelas_aktif_id: e.target.value })} className="field-select">
-                {data.kurikulum.kelas.map((k) => <option key={k.id} value={k.id}>{k.labelFile}</option>)}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="bd-kls-sekolah" className="field-label">Kelas Sekolah</label>
-              <input id="bd-kls-sekolah" value={bio.kelasSekolah || ''} onChange={(e) => setBio({ ...bio, kelasSekolah: e.target.value })} className="field-input" placeholder="Mis. 7, 8, 9, 10, 11, 12" />
-            </div>
-            <div>
-              <label htmlFor="bd-wali" className="field-label">Wali Pamong</label>
-              <select id="bd-wali" value={profile.wali_pamong_id || ''} onChange={(e) => setProfile({ ...profile, wali_pamong_id: e.target.value || null })} className="field-select">
-                <option value="">Belum ada wali pamong</option>
-                {waliList.map((w) => <option key={w.id} value={w.id}>{w.nama_singkat}</option>)}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="bd-tgl" className="field-label">Tanggal Masuk Pondok</label>
-              <input id="bd-tgl" value={profile.tanggal_masuk} onChange={(e) => setProfile({ ...profile, tanggal_masuk: e.target.value })} className="field-input" />
-            </div>
-            <div>
-              <label htmlFor="bd-status" className="field-label">Status Santri</label>
-              <select id="bd-status" value={profile.status} onChange={(e) => setProfile({ ...profile, status: e.target.value as 'aktif' | 'lulus' | 'pindah' })} className="field-select">
-                <option value="aktif">Aktif</option>
-                <option value="lulus">Lulus</option>
-                <option value="pindah">Pindah</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="bd-wa" className="field-label">No. WA Orang Tua / Wali</label>
-              <input id="bd-wa" value={bio.noWaWali || ''} onChange={(e) => setBio({ ...bio, noWaWali: e.target.value })} className="field-input" />
-            </div>
-            <div>
-              <label htmlFor="bd-goldar" className="field-label">Golongan Darah</label>
-              <input id="bd-goldar" value={bio.golonganDarah || ''} onChange={(e) => setBio({ ...bio, golonganDarah: e.target.value })} className="field-input" />
-            </div>
-          </div>
+          </fieldset>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="bd-ayah" className="field-label">Nama Ayah</label>
-              <input id="bd-ayah" value={bio.namaAyah || ''} onChange={(e) => setBio({ ...bio, namaAyah: e.target.value })} className="field-input" />
+          <fieldset className="border-0 m-0 p-0 space-y-3">
+            <legend className="text-sm font-bold text-[var(--ink)] pb-1 border-b border-[var(--border-soft)] w-full">
+              Masuk Pondok
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="bd-tgl" className="field-label">Tanggal Masuk Pondok</label>
+                <input
+                  id="bd-tgl"
+                  type="date"
+                  value={parseDateToIso(profile.tanggal_masuk)}
+                  onChange={(e) => setProfile({ ...profile, tanggal_masuk: e.target.value })}
+                  className="field-input"
+                />
+                {profile.tanggal_masuk?.trim() && !parseDateToIso(profile.tanggal_masuk) ? (
+                  <p className="text-xs text-[var(--ink-muted)] mt-1 m-0">
+                    Format lama: {profile.tanggal_masuk}
+                  </p>
+                ) : null}
+              </div>
+              <div>
+                <label htmlFor="bd-di-kelas" className="field-label">Masuk di Kelas</label>
+                <select
+                  id="bd-di-kelas"
+                  value={bio.diKelas || ''}
+                  onChange={(e) => setBio({ ...bio, diKelas: e.target.value })}
+                  className="field-select"
+                >
+                  <option value="">Belum diisi</option>
+                  {data.kurikulum.kelas.map((k) => (
+                    <option key={k.id} value={k.labelFile}>{k.labelFile}</option>
+                  ))}
+                  {bio.diKelas &&
+                  !data.kurikulum.kelas.some((k) => k.labelFile === bio.diKelas) ? (
+                    <option value={bio.diKelas}>{bio.diKelas}</option>
+                  ) : null}
+                </select>
+              </div>
             </div>
-            <div>
-              <label htmlFor="bd-ibu" className="field-label">Nama Ibu</label>
-              <input id="bd-ibu" value={bio.namaIbu || ''} onChange={(e) => setBio({ ...bio, namaIbu: e.target.value })} className="field-input" />
-            </div>
-            <div>
-              <label htmlFor="bd-alamat" className="field-label">Alamat Rumah</label>
-              <input id="bd-alamat" value={bio.alamatRumah || ''} onChange={(e) => setBio({ ...bio, alamatRumah: e.target.value })} className="field-input" />
-            </div>
-            <div>
-              <label htmlFor="bd-sah" className="field-label">Tanggal Pengesahan Rapot</label>
-              <input id="bd-sah" value={bio.tanggalPengesahan || ''} onChange={(e) => setBio({ ...bio, tanggalPengesahan: e.target.value })} className="field-input" placeholder="Mis. 26 Desember 2026" />
-            </div>
-          </div>
+          </fieldset>
 
-          <div>
-            <label htmlFor="bd-catatan" className="field-label">Catatan Khusus Santri (Halaman 04 Rapot)</label>
-            <textarea id="bd-catatan" value={profile.catatan_khusus} onChange={(e) => setProfile({ ...profile, catatan_khusus: e.target.value })} className="field-textarea" />
-          </div>
+          <fieldset className="border-0 m-0 p-0 space-y-3">
+            <legend className="text-sm font-bold text-[var(--ink)] pb-1 border-b border-[var(--border-soft)] w-full">
+              Alamat Asal (Sesuai Lembar Biodata Rapot)
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label htmlFor="bd-alamat" className="field-label">Alamat Rumah</label>
+                <input
+                  id="bd-alamat"
+                  value={bio.alamatRumah || ''}
+                  onChange={(e) => setBio({ ...bio, alamatRumah: e.target.value })}
+                  className="field-input"
+                  placeholder="Jalan / Perumahan / Nomor rumah"
+                />
+              </div>
+              <div>
+                <label htmlFor="bd-rtrw" className="field-label">RT / RW</label>
+                <input
+                  id="bd-rtrw"
+                  value={bio.rtRw || ''}
+                  onChange={(e) => setBio({ ...bio, rtRw: e.target.value })}
+                  className="field-input"
+                  placeholder="Mis. 003/005"
+                />
+              </div>
+              <div>
+                <label htmlFor="bd-desa" className="field-label">Desa / Kelurahan</label>
+                <input
+                  id="bd-desa"
+                  value={bio.desaKelurahan || ''}
+                  onChange={(e) => setBio({ ...bio, desaKelurahan: e.target.value })}
+                  className="field-input"
+                  placeholder="Mis. Meruyung"
+                />
+              </div>
+              <div>
+                <label htmlFor="bd-kec" className="field-label">Kecamatan</label>
+                <input
+                  id="bd-kec"
+                  value={bio.kecamatan || ''}
+                  onChange={(e) => setBio({ ...bio, kecamatan: e.target.value })}
+                  className="field-input"
+                  placeholder="Mis. Limo"
+                />
+              </div>
+              <div>
+                <label htmlFor="bd-kab" className="field-label">Kabupaten / Kota</label>
+                <input
+                  id="bd-kab"
+                  value={bio.kabupatenKota || ''}
+                  onChange={(e) => setBio({ ...bio, kabupatenKota: e.target.value })}
+                  className="field-input"
+                  placeholder="Mis. Kota Depok"
+                />
+              </div>
+              <div>
+                <label htmlFor="bd-prov" className="field-label">Provinsi</label>
+                <input
+                  id="bd-prov"
+                  value={bio.provinsi || ''}
+                  onChange={(e) => setBio({ ...bio, provinsi: e.target.value })}
+                  className="field-input"
+                  placeholder="Mis. Jawa Barat"
+                />
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="border-0 m-0 p-0 space-y-3">
+            <legend className="text-sm font-bold text-[var(--ink)] pb-1 border-b border-[var(--border-soft)] w-full">
+              Orang Tua &amp; Wali
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="bd-ayah" className="field-label">Nama Ayah</label>
+                <input id="bd-ayah" value={bio.namaAyah || ''} onChange={(e) => setBio({ ...bio, namaAyah: e.target.value })} className="field-input" />
+              </div>
+              <div>
+                <label htmlFor="bd-ibu" className="field-label">Nama Ibu</label>
+                <input id="bd-ibu" value={bio.namaIbu || ''} onChange={(e) => setBio({ ...bio, namaIbu: e.target.value })} className="field-input" />
+              </div>
+              <div>
+                <label htmlFor="bd-wa" className="field-label">No. WA Orang Tua / Wali</label>
+                <input id="bd-wa" type="tel" value={bio.noWaWali || ''} onChange={(e) => setBio({ ...bio, noWaWali: e.target.value })} className="field-input" placeholder="08..." />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="bd-alamat-ortu" className="field-label m-0">Alamat Orang Tua</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const combined = [
+                        bio.alamatRumah,
+                        bio.rtRw ? `RT/RW ${bio.rtRw}` : '',
+                        bio.desaKelurahan,
+                        bio.kecamatan,
+                        bio.kabupatenKota,
+                        bio.provinsi
+                      ]
+                        .map((part) => String(part || '').trim())
+                        .filter(Boolean)
+                        .join(', ');
+                      if (!combined) {
+                        notify('Isi detail Alamat Asal terlebih dahulu.', 'error');
+                        return;
+                      }
+                      setBio({ ...bio, alamatOrangTua: combined });
+                    }}
+                    className="btn-secondary min-h-[36px] text-xs px-3"
+                  >
+                    Salin dari Alamat Asal
+                  </button>
+                </div>
+                <input
+                  id="bd-alamat-ortu"
+                  value={bio.alamatOrangTua || ''}
+                  onChange={(e) => setBio({ ...bio, alamatOrangTua: e.target.value })}
+                  className="field-input"
+                  placeholder="Kosongkan atau salin dari alamat asal jika sama"
+                />
+              </div>
+              <div>
+                <label htmlFor="bd-nama-wali" className="field-label">Nama Wali (opsional)</label>
+                <input id="bd-nama-wali" value={bio.namaWali || ''} onChange={(e) => setBio({ ...bio, namaWali: e.target.value })} className="field-input" />
+              </div>
+              <div className="sm:col-span-1 lg:col-span-2">
+                <label htmlFor="bd-alamat-wali" className="field-label">Alamat Wali (opsional)</label>
+                <input id="bd-alamat-wali" value={bio.alamatWali || ''} onChange={(e) => setBio({ ...bio, alamatWali: e.target.value })} className="field-input" />
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="border-0 m-0 p-0 space-y-3">
+            <legend className="text-sm font-bold text-[var(--ink)] pb-1 border-b border-[var(--border-soft)] w-full">
+              Pengesahan &amp; Catatan Khusus
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="bd-sah" className="field-label">Tanggal Pengesahan Rapot</label>
+                <input
+                  id="bd-sah"
+                  type="date"
+                  value={parseDateToIso(bio.tanggalPengesahan || '')}
+                  onChange={(e) => setBio({ ...bio, tanggalPengesahan: e.target.value })}
+                  className="field-input"
+                />
+                {bio.tanggalPengesahan?.trim() && !parseDateToIso(bio.tanggalPengesahan) ? (
+                  <p className="text-xs text-[var(--ink-muted)] mt-1 m-0">
+                    Format lama: {bio.tanggalPengesahan}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            <div>
+              <label htmlFor="bd-catatan" className="field-label">Catatan Khusus Santri (Halaman 04 Rapot)</label>
+              <textarea id="bd-catatan" value={profile.catatan_khusus} onChange={(e) => setProfile({ ...profile, catatan_khusus: e.target.value })} className="field-textarea" />
+            </div>
+          </fieldset>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <button type="submit" disabled={saving} className="btn-primary">

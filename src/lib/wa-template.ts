@@ -16,6 +16,107 @@ const BULAN_ID = [
   'Desember'
 ];
 
+const MONTH_ALIASES: Record<string, number> = {
+  jan: 0,
+  januari: 0,
+  january: 0,
+  feb: 1,
+  peb: 1,
+  februari: 1,
+  february: 1,
+  mar: 2,
+  maret: 2,
+  march: 2,
+  apr: 3,
+  april: 3,
+  mei: 4,
+  may: 4,
+  jun: 5,
+  juni: 5,
+  june: 5,
+  jul: 6,
+  juli: 6,
+  july: 6,
+  agu: 7,
+  agt: 7,
+  agustus: 7,
+  august: 7,
+  aug: 7,
+  sep: 8,
+  sept: 8,
+  september: 8,
+  okt: 9,
+  oktober: 9,
+  oct: 9,
+  october: 9,
+  nov: 10,
+  nop: 10,
+  november: 10,
+  des: 11,
+  desember: 11,
+  dec: 11,
+  december: 11
+};
+
+function isValidCalendarDate(year: number, monthIdx: number, day: number): boolean {
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return false;
+  const d = new Date(year, monthIdx, day);
+  return d.getFullYear() === year && d.getMonth() === monthIdx && d.getDate() === day;
+}
+
+export function parseDateToIso(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const y = Number.parseInt(isoMatch[1], 10);
+    const mIdx = Number.parseInt(isoMatch[2], 10) - 1;
+    const d = Number.parseInt(isoMatch[3], 10);
+    if (isValidCalendarDate(y, mIdx, d)) {
+      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    }
+    return '';
+  }
+
+  const slashMatch = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (slashMatch) {
+    const d = Number.parseInt(slashMatch[1], 10);
+    const mIdx = Number.parseInt(slashMatch[2], 10) - 1;
+    const y = Number.parseInt(slashMatch[3], 10);
+    if (isValidCalendarDate(y, mIdx, d)) {
+      return `${String(y).padStart(4, '0')}-${String(mIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  const cleaned = s.replace(/^[A-Za-z]+,\s*/, '');
+  const textMatch = cleaned.match(/^(\d{1,2})\s+([A-Za-z.]+)\s+(\d{4})$/);
+  if (textMatch) {
+    const d = Number.parseInt(textMatch[1], 10);
+    const token = textMatch[2].replace(/\./g, '').toLowerCase();
+    const y = Number.parseInt(textMatch[3], 10);
+    const mIdx = MONTH_ALIASES[token];
+    if (mIdx !== undefined && isValidCalendarDate(y, mIdx, d)) {
+      return `${String(y).padStart(4, '0')}-${String(mIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  return '';
+}
+
+export function formatTanggalRapot(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const iso = parseDateToIso(s);
+  if (!iso) return s;
+  const [yStr, mStr, dStr] = iso.split('-');
+  const year = Number.parseInt(yStr, 10);
+  const monthIdx = Number.parseInt(mStr, 10) - 1;
+  const day = Number.parseInt(dStr, 10);
+  return `${day} ${BULAN_ID[monthIdx]} ${year}`;
+}
+
 export function formatTanggalIndo(dateStr: string): string {
   const match = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!match) return dateStr;

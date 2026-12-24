@@ -1,4 +1,5 @@
 import { parsePageRange, evaluateKhatamStatus, isAutoPantauMaknaMateri } from '@/lib/range-parser';
+import { formatTanggalRapot } from '@/lib/wa-template';
 import type { AggregatedKelasDef, AggregatedKelasSection, AggregatedKurikulum, AggregatedRapotData } from '@/lib/rapot-aggregator';
 
 function escapeHtml(value: unknown): string {
@@ -411,7 +412,7 @@ export function renderRapotHtml(params: {
         ${bioRow('e. Kabupaten / kota', biodata.kabupatenKota, true)}
         ${bioRow('f. Provinsi', biodata.provinsi, true)}
         <tr><td class="bio-label" colspan="3">Masuk pondok</td></tr>
-        ${bioRow('a. Tanggal', biodata.tanggalMasuk, true)}
+        ${bioRow('a. Tanggal', formatTanggalRapot(biodata.tanggalMasuk), true)}
         ${bioRow('b. Di kelas', biodata.diKelas, true)}
         <tr><td class="bio-label" colspan="3">Nama Orang tua</td></tr>
         ${bioRow('a. Ayah', biodata.namaAyah, true)}
@@ -423,7 +424,7 @@ export function renderRapotHtml(params: {
       <div class="bio-footer">
         <div class="foto-wrap">${fotoHtml}</div>
         <div class="bio-sign">
-          <div>${escapeHtml(settings.kota || 'Depok')}, ${biodata.tanggalPengesahan ? escapeHtml(biodata.tanggalPengesahan) : '.........................'}</div>
+          <div>${escapeHtml(settings.kota || 'Depok')}, ${biodata.tanggalPengesahan ? escapeHtml(formatTanggalRapot(biodata.tanggalPengesahan)) : '.........................'}</div>
           <div>Ketua Pondok Pesantren</div>
           ${ttdKetuaSrc ? `<div class="sign-ttd-wrap sign-ttd-left"><img src="${ttdKetuaSrc}" alt="Tanda tangan Ketua Pondok" class="sign-ttd-img" /></div>` : `<div class="sign-space-lg"></div>`}
           <div class="sign-name">${escapeHtml(ketuaPondok)}</div>
@@ -484,7 +485,7 @@ export function renderRapotHtml(params: {
             <span><strong>KELAS</strong> : ${escapeHtml(kelasDef.nama)}</span>
           </div>
           <div class="km-row">
-            <span><strong>TGL MASUK</strong> : ${escapeHtml(kelasState.tglMasuk || '')}</span>
+            <span><strong>TGL MASUK</strong> : ${escapeHtml(formatTanggalRapot(kelasState.tglMasuk))}</span>
           </div>
         </div>
         ${leftSections.join('')}
