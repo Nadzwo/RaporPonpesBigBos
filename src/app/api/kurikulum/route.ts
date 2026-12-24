@@ -58,7 +58,12 @@ export async function POST(request: Request) {
       })
       .select('*')
       .single();
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      if (error.code === '23505') {
+        return NextResponse.json({ error: 'Kitab dengan nama tersebut sudah terdaftar.' }, { status: 409 });
+      }
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
     return NextResponse.json({ data }, { status: 201 });
   }
 
@@ -93,15 +98,17 @@ export async function PUT(request: Request) {
   }
 
   if (body.entity === 'kitab') {
+    const nama = String(body.nama || '').trim();
     const totalHalaman = Number.parseInt(String(body.total_halaman || 0), 10);
-    if (!body.id || totalHalaman <= 0) {
-      return NextResponse.json({ error: 'ID kitab dan total halaman (>0) wajib diisi.' }, { status: 400 });
+    if (!body.id || !nama || totalHalaman <= 0) {
+      return NextResponse.json({ error: 'ID kitab, nama kitab, dan total halaman (>0) wajib diisi.' }, { status: 400 });
     }
+    const judulLembar = String(body.judul_lembar || '').trim() || `MAKNA ${nama.toUpperCase()}`;
     const { data, error } = await supabase
       .from('kurikulum_kitab')
       .update({
-        nama: String(body.nama || '').trim(),
-        judul_lembar: String(body.judul_lembar || '').trim(),
+        nama,
+        judul_lembar: judulLembar,
         kelas_id: body.kelas_id || null,
         total_halaman: totalHalaman
       })
@@ -110,6 +117,51 @@ export async function PUT(request: Request) {
       .single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ data });
+  }
+
+  return NextResponse.json({ error: 'Entity tidak dikenali.' }, { status: 400 });
+}
+
+export async function DELETE(request: Request) {
+  const { staff } = await getCurrentStaff();
+  if (!staff || staff.role !== 'admin') {
+    return NextResponse.json({ error: 'Hanya Admin yang dapat mengubah kurikulum/kegiatan.' }, { status: 403 });
+  }
+
+  const { searchParams } = new URL(request.url);
+  const entity = searchParams.get('entity');
+  const id = String(searchParams.get('id') || '').trim();
+
+  if (entity === 'kitab') {
+    if (!id) {
+      return NextResponse.json({ error: 'ID kitab wajib diisi.' }, { status: 400 });
+    }
+    const supabase = await createClient();
+    const { data: existing, error: fetchErr } = await supabase
+      .from('kurikulum_kitab')
+      .select('id, is_alquran, nama')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchErr) {
+      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    }
+    if (!existing) {
+      return NextResponse.json({ error: 'Kitab tidak ditemukan.' }, { status: 404 });
+    }
+    if (existing.is_alquran || existing.id === 'alquran') {
+      return NextResponse.json({ error: "Kitab Al-Qur'an utama tidak dapat dihapus." }, { status: 400 });
+    }
+
+    const { error: delErr } = await supabase
+      .from('kurikulum_kitab')
+      .delete()
+      .eq('id', id);
+
+    if (delErr) {
+      return NextResponse.json({ error: delErr.message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, id });
   }
 
   return NextResponse.json({ error: 'Entity tidak dikenali.' }, { status: 400 });

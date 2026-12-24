@@ -379,6 +379,15 @@ export function PengaturanClient({
   const [newKbKelas, setNewKbKelas] = useState('cepatan');
   const [newKbHal, setNewKbHal] = useState('100');
   const [addingKitab, setAddingKitab] = useState(false);
+  const [editingKitab, setEditingKitab] = useState<KurikulumKitab | null>(null);
+  const [editKbForm, setEditKbForm] = useState({
+    nama: '',
+    judul_lembar: '',
+    kelas_id: '',
+    total_halaman: '100'
+  });
+  const [deletingKitab, setDeletingKitab] = useState<KurikulumKitab | null>(null);
+  const [busyKitabId, setBusyKitabId] = useState<string | null>(null);
 
   async function handleAddKitab(e: React.FormEvent) {
     e.preventDefault();
@@ -406,10 +415,82 @@ export function PengaturanClient({
       setKitabRows((prev) => [...prev, json.data]);
       setNewKbNama('');
       notify('Kitab baru ditambahkan.');
+      router.refresh();
     } catch {
       notify('Gagal menghubungi server.', 'error');
     } finally {
       setAddingKitab(false);
+    }
+  }
+
+  function openEditKitab(kb: KurikulumKitab) {
+    setEditingKitab(kb);
+    setEditKbForm({
+      nama: kb.nama,
+      judul_lembar: kb.judul_lembar || '',
+      kelas_id: kb.kelas_id || '',
+      total_halaman: String(kb.total_halaman)
+    });
+  }
+
+  async function handleUpdateKitab(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingKitab) return;
+    const nama = editKbForm.nama.trim();
+    const totalHalaman = Number.parseInt(editKbForm.total_halaman, 10);
+    if (!nama || !Number.isFinite(totalHalaman) || totalHalaman <= 0) {
+      notify('Nama kitab dan total halaman (>0) wajib diisi.', 'error');
+      return;
+    }
+    setBusyKitabId(editingKitab.id);
+    try {
+      const res = await fetch('/api/kurikulum', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entity: 'kitab',
+          id: editingKitab.id,
+          nama,
+          judul_lembar: editKbForm.judul_lembar.trim(),
+          kelas_id: editKbForm.kelas_id || null,
+          total_halaman: totalHalaman
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error || 'Gagal memperbarui kitab.', 'error');
+        return;
+      }
+      setKitabRows((prev) => prev.map((row) => (row.id === editingKitab.id ? json.data : row)));
+      setEditingKitab(null);
+      notify(`Kitab ${nama} berhasil diperbarui.`);
+      router.refresh();
+    } catch {
+      notify('Gagal menghubungi server.', 'error');
+    } finally {
+      setBusyKitabId(null);
+    }
+  }
+
+  async function handleDeleteKitab(kb: KurikulumKitab) {
+    setBusyKitabId(kb.id);
+    try {
+      const res = await fetch(`/api/kurikulum?entity=kitab&id=${encodeURIComponent(kb.id)}`, {
+        method: 'DELETE'
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error || 'Gagal menghapus kitab.', 'error');
+        return;
+      }
+      setKitabRows((prev) => prev.filter((row) => row.id !== kb.id));
+      setDeletingKitab(null);
+      notify(`Kitab ${kb.nama} telah dihapus.`);
+      router.refresh();
+    } catch {
+      notify('Gagal menghubungi server.', 'error');
+    } finally {
+      setBusyKitabId(null);
     }
   }
 
@@ -974,6 +1055,7 @@ export function PengaturanClient({
               <div>
                 <label htmlFor="kb-kelas" className="field-label">Kelas</label>
                 <select id="kb-kelas" value={newKbKelas} onChange={(e) => setNewKbKelas(e.target.value)} className="field-select">
+                  <option value="">Semua Kelas</option>
                   {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
                 </select>
               </div>
@@ -993,25 +1075,99 @@ export function PengaturanClient({
             <div className="p-4 border-b border-[var(--border-soft)]">
               <h2 className="text-lg font-bold m-0">Daftar Kitab ({kitabRows.length})</h2>
             </div>
-            <div className="table-scroll">
+
+            {/* Mobile stacked cards */}
+            <div className="md:hidden divide-y divide-[var(--border-soft)]">
+              {kitabRows.map((kb) => {
+                const isProtected = Boolean(kb.is_alquran || kb.id === 'alquran');
+                const isBusy = busyKitabId === kb.id;
+                return (
+                  <article key={kb.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm text-[var(--ink)]">{kb.nama}</div>
+                        <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                          {kb.kelas_id ? kelasMap.get(kb.kelas_id) || kb.kelas_id : 'Semua Kelas'} | {kb.total_halaman} halaman
+                        </div>
+                      </div>
+                      {isProtected ? <span className="badge-meta shrink-0">Utama</span> : null}
+                    </div>
+                    <div className={isProtected ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openEditKitab(kb)}
+                        className="btn-secondary text-sm"
+                      >
+                        Edit
+                      </button>
+                      {!isProtected ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setDeletingKitab(kb)}
+                          className="btn-danger text-sm"
+                        >
+                          Hapus
+                        </button>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden md:block table-scroll">
               <table className="ledger-table">
                 <thead>
                   <tr>
                     <th>Kitab</th>
                     <th>Kelas</th>
                     <th style={{ textAlign: 'right' }}>Total Halaman</th>
+                    <th style={{ textAlign: 'right' }}>Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {kitabRows.map((kb) => (
-                    <tr key={kb.id}>
-                      <td className="font-bold">{kb.nama}</td>
-                      <td className="text-xs text-[var(--ink-muted)]">
-                        {kb.kelas_id ? kelasMap.get(kb.kelas_id) || kb.kelas_id : 'Semua Kelas'}
-                      </td>
-                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{kb.total_halaman}</td>
-                    </tr>
-                  ))}
+                  {kitabRows.map((kb) => {
+                    const isProtected = Boolean(kb.is_alquran || kb.id === 'alquran');
+                    const isBusy = busyKitabId === kb.id;
+                    return (
+                      <tr key={kb.id}>
+                        <td className="font-bold">{kb.nama}</td>
+                        <td className="text-xs text-[var(--ink-muted)]">
+                          {kb.kelas_id ? kelasMap.get(kb.kelas_id) || kb.kelas_id : 'Semua Kelas'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>{kb.total_halaman}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openEditKitab(kb)}
+                              aria-label={`Edit kitab ${kb.nama}`}
+                              className="btn-secondary text-xs px-3"
+                            >
+                              Edit
+                            </button>
+                            {isProtected ? (
+                              <span className="badge-meta">Utama</span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setDeletingKitab(kb)}
+                                aria-label={`Hapus kitab ${kb.nama}`}
+                                className="btn-danger text-xs px-3"
+                              >
+                                Hapus
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1069,6 +1225,119 @@ export function PengaturanClient({
                 className="btn-danger"
               >
                 {busyStaffId === deletingStaff.id ? 'Menghapus...' : 'Ya, Hapus Akun'}
+              </button>
+            </div>
+          </>
+        ) : null}
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(editingKitab)}
+        onClose={() => setEditingKitab(null)}
+        titleId="edit-kitab-title"
+        title="Edit Data Kitab"
+        busy={Boolean(editingKitab && busyKitabId === editingKitab.id)}
+      >
+        {editingKitab ? (
+          <form onSubmit={handleUpdateKitab} className="space-y-3">
+            <div>
+              <label htmlFor="edit-kb-nama" className="field-label">Nama Kitab</label>
+              <input
+                id="edit-kb-nama"
+                type="text"
+                required
+                value={editKbForm.nama}
+                onChange={(e) => setEditKbForm({ ...editKbForm, nama: e.target.value })}
+                className="field-input"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-kb-judul" className="field-label">Judul Lembar PDF (opsional)</label>
+              <input
+                id="edit-kb-judul"
+                type="text"
+                value={editKbForm.judul_lembar}
+                onChange={(e) => setEditKbForm({ ...editKbForm, judul_lembar: e.target.value })}
+                placeholder={`Otomatis: MAKNA ${(editKbForm.nama || 'KITAB').toUpperCase()}`}
+                className="field-input"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="edit-kb-kelas" className="field-label">Kelas</label>
+                <select
+                  id="edit-kb-kelas"
+                  value={editKbForm.kelas_id}
+                  onChange={(e) => setEditKbForm({ ...editKbForm, kelas_id: e.target.value })}
+                  className="field-select"
+                >
+                  <option value="">Semua Kelas</option>
+                  {kelasList.map((k) => <option key={k.id} value={k.id}>{k.label_file}</option>)}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="edit-kb-hal" className="field-label">Total Halaman</label>
+                <input
+                  id="edit-kb-hal"
+                  type="number"
+                  min={1}
+                  required
+                  value={editKbForm.total_halaman}
+                  onChange={(e) => setEditKbForm({ ...editKbForm, total_halaman: e.target.value })}
+                  className="field-input"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-3">
+              <button
+                type="button"
+                disabled={busyKitabId === editingKitab.id}
+                onClick={() => setEditingKitab(null)}
+                className="btn-secondary"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={busyKitabId === editingKitab.id}
+                className="btn-primary"
+              >
+                {busyKitabId === editingKitab.id ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(deletingKitab)}
+        onClose={() => setDeletingKitab(null)}
+        titleId="del-kitab-title"
+        title="Hapus Kitab?"
+        size="sm"
+        busy={Boolean(deletingKitab && busyKitabId === deletingKitab.id)}
+      >
+        {deletingKitab ? (
+          <>
+            <p className="text-sm text-[var(--ink-muted)] m-0 mb-4 leading-relaxed">
+              Hapus kitab <strong>{deletingKitab.nama}</strong>? Seluruh progres Pantau Makna dan tanggungan nambal yang terkait dengan kitab ini juga akan terhapus permanen dan tidak bisa dikembalikan.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyKitabId === deletingKitab.id}
+                onClick={() => setDeletingKitab(null)}
+                className="btn-secondary"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyKitabId === deletingKitab.id}
+                onClick={() => void handleDeleteKitab(deletingKitab)}
+                className="btn-danger"
+              >
+                {busyKitabId === deletingKitab.id ? 'Menghapus...' : 'Ya, Hapus Kitab'}
               </button>
             </div>
           </>
