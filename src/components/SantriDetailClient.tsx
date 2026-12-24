@@ -30,39 +30,6 @@ export interface SantriNambalItem {
   sesi_pengajian: { tanggal: string; sesi_waktu: string } | null;
 }
 
-const JUZ_RANGES: Array<{ label: string; start: number; end: number }> = [
-  { label: 'Juz 1', start: 1, end: 21 },
-  { label: 'Juz 2', start: 22, end: 41 },
-  { label: 'Juz 3', start: 42, end: 61 },
-  { label: 'Juz 4', start: 62, end: 81 },
-  { label: 'Juz 5', start: 82, end: 101 },
-  { label: 'Juz 6', start: 102, end: 121 },
-  { label: 'Juz 7', start: 122, end: 141 },
-  { label: 'Juz 8', start: 142, end: 161 },
-  { label: 'Juz 9', start: 162, end: 181 },
-  { label: 'Juz 10', start: 182, end: 201 },
-  { label: 'Juz 11', start: 202, end: 221 },
-  { label: 'Juz 12', start: 222, end: 241 },
-  { label: 'Juz 13', start: 242, end: 261 },
-  { label: 'Juz 14', start: 262, end: 281 },
-  { label: 'Juz 15', start: 282, end: 301 },
-  { label: 'Juz 16', start: 302, end: 321 },
-  { label: 'Juz 17', start: 322, end: 341 },
-  { label: 'Juz 18', start: 342, end: 361 },
-  { label: 'Juz 19', start: 362, end: 381 },
-  { label: 'Juz 20', start: 382, end: 401 },
-  { label: 'Juz 21', start: 402, end: 421 },
-  { label: 'Juz 22', start: 422, end: 441 },
-  { label: 'Juz 23', start: 442, end: 461 },
-  { label: 'Juz 24', start: 462, end: 481 },
-  { label: 'Juz 25', start: 482, end: 501 },
-  { label: 'Juz 26', start: 502, end: 521 },
-  { label: 'Juz 27', start: 522, end: 541 },
-  { label: 'Juz 28', start: 542, end: 561 },
-  { label: 'Juz 29', start: 562, end: 581 },
-  { label: 'Juz 30', start: 582, end: 606 }
-];
-
 const STATE_LABELS: Record<'empty' | 'manual' | 'sesi' | 'nambal' | 'excluded', string> = {
   empty: 'belum ditandai',
   manual: 'terarsir manual',
@@ -77,26 +44,6 @@ const ALASAN_LABELS: Record<SantriNambalItem['alasan_absen'], string> = {
   sakit: 'Sakit',
   izin: 'Izin'
 };
-
-function buildChunks(totalPages: number, isAlquran: boolean): Array<{ key: string; label: string; start: number; end: number }> {
-  if (isAlquran) {
-    return JUZ_RANGES.filter((j) => j.start <= totalPages).map((j, idx) => ({
-      key: `juz-${idx + 1}`,
-      label: `${j.label} (${j.start}-${Math.min(j.end, totalPages)})`,
-      start: j.start,
-      end: Math.min(j.end, totalPages)
-    }));
-  }
-  if (totalPages <= 60) {
-    return [{ key: 'all', label: `Semua Halaman (1-${totalPages})`, start: 1, end: totalPages }];
-  }
-  const chunks: Array<{ key: string; label: string; start: number; end: number }> = [];
-  for (let start = 1; start <= totalPages; start += 50) {
-    const end = Math.min(start + 49, totalPages);
-    chunks.push({ key: `p-${start}-${end}`, label: `Hal. ${start}-${end}`, start, end });
-  }
-  return chunks;
-}
 
 export function SantriDetailClient({
   currentStaffRole,
@@ -428,30 +375,14 @@ export function SantriDetailClient({
 
   const [pendingKitabSwitch, setPendingKitabSwitch] = useState<string | null>(null);
 
-  // TRIZ #2: Chunking & 2-Tap Range Mode
-  const chunks = useMemo(
-    () => buildChunks(currentKitabMeta.totalHalaman, currentKitabMeta.isAlquran),
-    [currentKitabMeta.totalHalaman, currentKitabMeta.isAlquran]
-  );
-  const [activeChunkKey, setActiveChunkKey] = useState<string>(() => chunks[0]?.key || 'all');
+  // 2-Tap Range Mode + full unchunked page list
   const [rangeMode, setRangeMode] = useState(false);
   const [rangeAnchor, setRangeAnchor] = useState<number | null>(null);
 
-  useEffect(() => {
-    setActiveChunkKey(chunks[0]?.key || 'all');
-    setRangeAnchor(null);
-  }, [selectedKitabId, chunks]);
-
-  const visiblePageNumbers = useMemo(() => {
-    if (activeChunkKey === 'semua-halaman') {
-      return Array.from({ length: currentKitabMeta.totalHalaman }, (_, i) => i + 1);
-    }
-    const found = chunks.find((c) => c.key === activeChunkKey) || chunks[0];
-    if (!found) {
-      return Array.from({ length: currentKitabMeta.totalHalaman }, (_, i) => i + 1);
-    }
-    return Array.from({ length: found.end - found.start + 1 }, (_, i) => found.start + i);
-  }, [activeChunkKey, chunks, currentKitabMeta.totalHalaman]);
+  const allPageNumbers = useMemo(
+    () => Array.from({ length: currentKitabMeta.totalHalaman }, (_, i) => i + 1),
+    [currentKitabMeta.totalHalaman]
+  );
 
   // Mouse-only drag painting with global pointerup/pointercancel cleanup
   const draggingRef = useRef<{ active: boolean; mode: 'add' | 'remove'; moved: boolean }>({
@@ -586,15 +517,6 @@ export function SantriDetailClient({
       return;
     }
     togglePageInManual(pageNum);
-  }
-
-  function markVisibleChunk(mode: 'add' | 'remove') {
-    const manualSet = parsePageRange(manualExprInput, currentKitabMeta.totalHalaman);
-    for (const p of visiblePageNumbers) {
-      if (mode === 'add') manualSet.add(p);
-      else manualSet.delete(p);
-    }
-    setManualExprInput(formatPageSet(manualSet, currentKitabMeta.totalHalaman));
   }
 
   async function savePantauMakna(): Promise<boolean> {
@@ -1223,56 +1145,6 @@ export function SantriDetailClient({
             </div>
           </div>
 
-          {/* Chunk selector + 2-tap range mode toolbar */}
-          <div className="p-3 rounded-[8px] bg-[var(--canvas)] border border-[var(--border-soft)] flex flex-col md:flex-row md:items-end justify-between gap-3">
-            <div className="flex flex-wrap items-end gap-2">
-              {chunks.length > 1 ? (
-                <div className="min-w-[200px]">
-                  <label htmlFor="pm-chunk" className="field-label text-xs">Tampilan Blok Halaman</label>
-                  <select
-                    id="pm-chunk"
-                    value={activeChunkKey}
-                    onChange={(e) => {
-                      setActiveChunkKey(e.target.value);
-                      setRangeAnchor(null);
-                    }}
-                    className="field-select text-xs"
-                  >
-                    {chunks.map((ch) => (
-                      <option key={ch.key} value={ch.key}>{ch.label}</option>
-                    ))}
-                    <option value="semua-halaman">Semua Halaman (1-{currentKitabMeta.totalHalaman})</option>
-                  </select>
-                </div>
-              ) : null}
-
-              <button
-                type="button"
-                aria-pressed={rangeMode}
-                onClick={() => {
-                  setRangeMode((v) => !v);
-                  setRangeAnchor(null);
-                }}
-                className={`min-h-[44px] px-3 rounded-[6px] text-xs font-semibold border ${
-                  rangeMode
-                    ? 'bg-[var(--info-bg)] text-[var(--info-text)] border-[var(--info-text)]'
-                    : 'bg-white text-[var(--ink)] border-[var(--border)] hover:bg-[var(--surface-subtle)]'
-                }`}
-              >
-                {rangeMode ? 'Mode Rentang: Aktif' : 'Mode Rentang (2 Ketuk)'}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => markVisibleChunk('add')} className="btn-secondary px-3 text-xs">
-                Tandai Blok Ini
-              </button>
-              <button type="button" onClick={() => markVisibleChunk('remove')} className="btn-secondary px-3 text-xs">
-                Kosongkan Blok Ini
-              </button>
-            </div>
-          </div>
-
           {rangeMode ? (
             <div
               role="status"
@@ -1298,6 +1170,21 @@ export function SantriDetailClient({
               Dikecualikan: {effectivePreview.excludedPages.size}
             </span>
             <div className="flex flex-wrap gap-2 w-full sm:w-auto sm:ml-auto">
+              <button
+                type="button"
+                aria-pressed={rangeMode}
+                onClick={() => {
+                  setRangeMode((v) => !v);
+                  setRangeAnchor(null);
+                }}
+                className={`min-h-[44px] px-3 rounded-[6px] text-xs font-semibold border ${
+                  rangeMode
+                    ? 'bg-[var(--info-bg)] text-[var(--info-text)] border-[var(--info-text)]'
+                    : 'bg-white text-[var(--ink)] border-[var(--border)] hover:bg-[var(--surface-subtle)]'
+                }`}
+              >
+                {rangeMode ? 'Mode Rentang: Aktif' : 'Mode Rentang (2 Ketuk)'}
+              </button>
               <button type="button" onClick={() => setManualExprInput('ALL')} className="btn-secondary text-xs px-3">
                 Tandai Semua
               </button>
@@ -1318,7 +1205,7 @@ export function SantriDetailClient({
             className="grid gap-1.5"
             style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(44px, 1fr))' }}
           >
-            {visiblePageNumbers.map((pageNum) => {
+            {allPageNumbers.map((pageNum) => {
               let state: 'empty' | 'manual' | 'sesi' | 'nambal' | 'excluded' = 'empty';
               if (effectivePreview.excludedPages.has(pageNum)) state = 'excluded';
               else if (effectivePreview.nambalPages.has(pageNum)) state = 'nambal';
