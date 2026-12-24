@@ -95,6 +95,23 @@ function parseBulkText(raw: string): ParsedImportRow[] {
   return result;
 }
 
+function dedupeZipFilename(name: string, used: Set<string>): string {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const dotIdx = name.lastIndexOf('.');
+  const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
+  const ext = dotIdx > 0 ? name.slice(dotIdx) : '';
+  let counter = 2;
+  while (used.has(`${base}_${counter}${ext}`)) {
+    counter += 1;
+  }
+  const unique = `${base}_${counter}${ext}`;
+  used.add(unique);
+  return unique;
+}
+
 export function SantriListClient({
   currentStaffId,
   currentStaffRole,
@@ -167,6 +184,7 @@ export function SantriListClient({
   // Batch ZIP state
   const [zipBusy, setZipBusy] = useState(false);
   const [zipProgress, setZipProgress] = useState({ done: 0, total: 0 });
+  const [zipFailures, setZipFailures] = useState<Array<{ santri: SantriListItem; reason: string }>>([]);
   const zipAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -428,58 +446,189 @@ export function SantriListClient({
     zipAbortRef.current = null;
   }
 
-  async function handleBatchZip() {
-    if (filtered.length === 0) {
+  async function handleBatchZip(customList?: SantriListItem[]) {
+    const targetList = customList ? [...customList] : [...filtered];
+    if (targetList.length === 0) {
       notify('Tidak ada santri pada filter saat ini.', 'error');
       return;
     }
-    const targetList = [...filtered];
-    const snapshotTag =
-      filterKelas ||
-      (filterWali === '__unassigned__'
-        ? 'TanpaWali'
-        : filterWali
-          ? waliList.find((w) => w.id === filterWali)?.nama_singkat
-          : 'Semua') ||
-      'Semua';
+
+    const snapshotTag = customList
+      ? 'UlangiGagal'
+      : filterKelas ||
+        (filterWali === '__unassigned__'
+          ? 'TanpaWali'
+          : filterWali
+            ? waliList.find((w) => w.id === filterWali)?.nama_singkat
+            : 'Semua') ||
+        'Semua';
+
     const controller = new AbortController();
     zipAbortRef.current = controller;
 
+    setZipFailures([]);
     setZipBusy(true);
     setZipProgress({ done: 0, total: targetList.length });
-    const zip = new JSZip();
-    const queue = [...targetList];
-    let done = 0;
-    let failed = 0;
 
-    async function worker() {
-      while (queue.length > 0) {
-        if (controller.signal.aborted) break;
-        const s = queue.shift();
-        if (!s) break;
-        try {
-          const res = await fetch(`/api/pdf/${encodeURIComponent(s.id)}`, {
-            signal: controller.signal
-          });
-          if (!res.ok) {
-            failed += 1;
-          } else {
-            const disp = res.headers.get('Content-Disposition') || '';
-            const match = disp.match(/filename="([^"]+)"/);
-            const name = match ? match[1] : `${s.nama_lengkap}.pdf`;
-            const blob = await res.blob();
-            zip.file(name, blob);
+    const santriById = new Map(targetList.map((s) => [s.id, s]));
+    const finalZip = new JSZip();
+    const usedNames = new Set<string>();
+    const succeededIds = new Set<string>();
+    const failedMap = new Map<string, string>();
+
+    const chunkQueue: string[][] = [];
+    const CHUNK_SIZE = 4;
+    for (let i = 0; i < targetList.length; i += CHUNK_SIZE) {
+      chunkQueue.push(targetList.slice(i, i + CHUNK_SIZE).map((s) => s.id));
+    }
+
+    const updateProgress = () => {
+      const doneCount = Math.min(targetList.length, succeededIds.size + failedMap.size);
+      setZipProgress({ done: doneCount, total: targetList.length });
+    };
+
+    const runBatchRequest = async (chunkIds: string[], isRetry: boolean) => {
+      try {
+        const res = await fetch('/api/pdf/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ santriIds: chunkIds }),
+          signal: controller.signal
+        });
+
+        if (!res.ok) {
+          let errMsg = `HTTP ${res.status}`;
+          try {
+            const errJson = await res.json();
+            if (errJson?.error) errMsg = String(errJson.error);
+          } catch {
+            // keep HTTP status message
           }
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') break;
-          failed += 1;
+          for (const id of chunkIds) {
+            if (!succeededIds.has(id)) failedMap.set(id, errMsg);
+          }
+          updateProgress();
+          return;
         }
-        done += 1;
-        setZipProgress({ done, total: targetList.length });
+
+        const remainingRaw = res.headers.get('X-Batch-Remaining') || '';
+        const remainingIds = remainingRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const remainingSet = new Set(remainingIds);
+
+        const failedRaw = res.headers.get('X-Batch-Failed') || '';
+        const batchFailedIds = new Set<string>();
+        if (failedRaw) {
+          try {
+            const parsed = JSON.parse(decodeURIComponent(failedRaw)) as Array<{ id: string; error: string }>;
+            for (const f of parsed) {
+              if (f?.id) {
+                batchFailedIds.add(f.id);
+                if (!succeededIds.has(f.id)) {
+                  failedMap.set(f.id, f.error || 'Gagal membuat PDF.');
+                }
+              }
+            }
+          } catch {
+            // ignore malformed header
+          }
+        }
+
+        const buffer = await res.arrayBuffer();
+        const batchZip = await JSZip.loadAsync(buffer);
+        const entries = Object.values(batchZip.files).filter((entry) => !entry.dir);
+        for (const entry of entries) {
+          const bytes = await entry.async('uint8array');
+          finalZip.file(dedupeZipFilename(entry.name, usedNames), bytes);
+        }
+
+        for (const id of chunkIds) {
+          if (remainingSet.has(id) || batchFailedIds.has(id)) continue;
+          succeededIds.add(id);
+          failedMap.delete(id);
+        }
+
+        if (remainingIds.length > 0) {
+          const requeueSize = isRetry ? 1 : 3;
+          for (let i = 0; i < remainingIds.length; i += requeueSize) {
+            chunkQueue.push(remainingIds.slice(i, i + requeueSize));
+          }
+        }
+        updateProgress();
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        const msg = err instanceof Error ? err.message : 'Koneksi terputus.';
+        for (const id of chunkIds) {
+          if (!succeededIds.has(id)) failedMap.set(id, msg);
+        }
+        updateProgress();
+      }
+    };
+
+    async function batchWorker() {
+      while (chunkQueue.length > 0) {
+        if (controller.signal.aborted) break;
+        const chunk = chunkQueue.shift();
+        if (!chunk || chunk.length === 0) continue;
+        await runBatchRequest(chunk, false);
       }
     }
 
-    await Promise.all([worker(), worker()]);
+    await Promise.all([batchWorker(), batchWorker()]);
+
+    // Auto-retry pass 1: smaller batch (2 santri, sequential)
+    if (!controller.signal.aborted && failedMap.size > 0) {
+      const retryIds = Array.from(failedMap.keys());
+      for (let i = 0; i < retryIds.length; i += 2) {
+        if (controller.signal.aborted) break;
+        chunkQueue.push(retryIds.slice(i, i + 2));
+      }
+      while (chunkQueue.length > 0) {
+        if (controller.signal.aborted) break;
+        const chunk = chunkQueue.shift();
+        if (!chunk || chunk.length === 0) continue;
+        await runBatchRequest(chunk, true);
+      }
+    }
+
+    // Auto-retry pass 2: single PDF endpoint sequentially for any remaining failures
+    if (!controller.signal.aborted && failedMap.size > 0) {
+      const singleRetryIds = Array.from(failedMap.keys());
+      for (const id of singleRetryIds) {
+        if (controller.signal.aborted) break;
+        const s = santriById.get(id);
+        try {
+          const res = await fetch(`/api/pdf/${encodeURIComponent(id)}`, {
+            signal: controller.signal
+          });
+          if (!res.ok) {
+            let errMsg = `HTTP ${res.status}`;
+            try {
+              const errJson = await res.json();
+              if (errJson?.error) errMsg = String(errJson.error);
+            } catch {
+              // keep HTTP status
+            }
+            failedMap.set(id, errMsg);
+          } else {
+            const disp = res.headers.get('Content-Disposition') || '';
+            const match = disp.match(/filename="([^"]+)"/);
+            const rawName = match ? match[1] : `${s?.nama_lengkap || id}.pdf`;
+            const bytes = new Uint8Array(await res.arrayBuffer());
+            finalZip.file(dedupeZipFilename(rawName, usedNames), bytes);
+            succeededIds.add(id);
+            failedMap.delete(id);
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') break;
+          failedMap.set(id, err instanceof Error ? err.message : 'Koneksi terputus.');
+        }
+        updateProgress();
+      }
+    }
+
     zipAbortRef.current = null;
 
     if (controller.signal.aborted) {
@@ -488,13 +637,20 @@ export function SantriListClient({
       return;
     }
 
-    if (done - failed === 0) {
+    const remainingFailures: Array<{ santri: SantriListItem; reason: string }> = [];
+    for (const [id, reason] of failedMap.entries()) {
+      const santri = santriById.get(id);
+      if (santri) remainingFailures.push({ santri, reason });
+    }
+    setZipFailures(remainingFailures);
+
+    if (succeededIds.size === 0) {
       setZipBusy(false);
-      notify('Gagal membuat berkas PDF ZIP.', 'error');
+      notify('Gagal membuat berkas PDF ZIP. Lihat daftar error di atas tabel.', 'error');
       return;
     }
 
-    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const zipBlob = await finalZip.generateAsync({ type: 'blob', compression: 'STORE' });
     const url = URL.createObjectURL(zipBlob);
     const a = document.createElement('a');
     a.href = url;
@@ -505,10 +661,10 @@ export function SantriListClient({
     URL.revokeObjectURL(url);
     setZipBusy(false);
     notify(
-      failed > 0
-        ? `ZIP diunduh (${done - failed} berhasil, ${failed} gagal).`
-        : `ZIP berisi ${done} rapot PDF berhasil diunduh.`,
-      failed > 0 ? 'error' : 'ok'
+      remainingFailures.length > 0
+        ? `ZIP diunduh (${succeededIds.size} berhasil, ${remainingFailures.length} gagal).`
+        : `ZIP berisi ${succeededIds.size} rapot PDF berhasil diunduh.`,
+      remainingFailures.length > 0 ? 'error' : 'ok'
     );
   }
 
@@ -541,6 +697,48 @@ export function SantriListClient({
           </button>
         ) : null}
       </div>
+
+      {zipFailures.length > 0 ? (
+        <div
+          role="alert"
+          className="p-4 rounded-[8px] bg-[var(--danger-bg)] border border-[var(--danger-text)] space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[var(--danger-text)] m-0">
+                {zipFailures.length} rapot gagal masuk ke ZIP
+              </h2>
+              <p className="text-xs text-[var(--ink)] m-0 mt-0.5">
+                Sistem sudah mencoba ulang otomatis 2 kali. Anda dapat mengulangi khusus santri berikut:
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={zipBusy}
+                onClick={() => void handleBatchZip(zipFailures.map((f) => f.santri))}
+                className="btn-secondary text-xs px-3"
+              >
+                Ulangi yang Gagal Saja ({zipFailures.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setZipFailures([])}
+                className="btn-secondary text-xs px-3"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+          <ul className="m-0 pl-5 text-xs text-[var(--ink)] space-y-1">
+            {zipFailures.map((f) => (
+              <li key={f.santri.id}>
+                <strong>{f.santri.nama_lengkap}</strong>: {f.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {/* Filters */}
       <section className="card-ledger p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">

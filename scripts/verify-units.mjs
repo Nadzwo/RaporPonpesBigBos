@@ -5,6 +5,7 @@ import {
   formatPageSet,
   getDefaultPreviousClassNilai,
   isAutoPantauMaknaMateri,
+  isKelasIncludedInRapot,
   isRangeComplete,
   parsePageRange
 } from '../src/lib/range-parser.ts';
@@ -104,6 +105,20 @@ assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: '
 assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'saringan', targetKelasId: 'cepatan', sectionTipe: 'khatam', kitabId: 'kitab_khotbah' }), '');
 assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'saringan', targetKelasId: 'cepatan', sectionTipe: 'khatam', kitabId: null }), 'KHATAM');
 assert.equal(getDefaultPreviousClassNilai({ kelasOrder: kOrder, activeKelasId: 'saringan', targetKelasId: 'cepatan', sectionTipe: 'huruf', kitabId: null }), 'B');
+
+// 1e. isKelasIncludedInRapot tests (print only active class and prior classes)
+assert.equal(isKelasIncludedInRapot(kOrder, 'bacaan', 'bacaan'), true);
+assert.equal(isKelasIncludedInRapot(kOrder, 'bacaan', 'pegon'), false);
+assert.equal(isKelasIncludedInRapot(kOrder, 'bacaan', 'lambatan'), false);
+assert.equal(isKelasIncludedInRapot(kOrder, 'pegon', 'bacaan'), true);
+assert.equal(isKelasIncludedInRapot(kOrder, 'pegon', 'pegon'), true);
+assert.equal(isKelasIncludedInRapot(kOrder, 'pegon', 'lambatan'), false);
+assert.equal(isKelasIncludedInRapot(kOrder, 'pegon', 'cepatan'), false);
+assert.equal(isKelasIncludedInRapot(kOrder, 'lambatan', 'lambatan'), true);
+assert.equal(isKelasIncludedInRapot(kOrder, 'lambatan', 'cepatan'), false);
+assert.equal(isKelasIncludedInRapot(kOrder, 'cepatan', 'cepatan'), true);
+assert.equal(isKelasIncludedInRapot(kOrder, 'cepatan', 'hadits_besar'), false);
+assert.equal(isKelasIncludedInRapot(kOrder, 'saringan', 'saringan'), true);
 
 // 2. wa-template test matching Ponpes BIG sample format
 const wa = buildWaReport({

@@ -179,6 +179,17 @@ export function isAutoPantauMaknaMateri(
   return true;
 }
 
+export function isKelasIncludedInRapot(
+  kelasOrder: string[],
+  activeKelasId: string,
+  targetKelasId: string
+): boolean {
+  const activeIdx = kelasOrder.indexOf(activeKelasId);
+  const targetIdx = kelasOrder.indexOf(targetKelasId);
+  if (activeIdx < 0 || targetIdx < 0) return true;
+  return targetIdx <= activeIdx;
+}
+
 export function getDefaultPreviousClassNilai(params: {
   kelasOrder: string[];
   activeKelasId: string;

@@ -504,27 +504,28 @@ export function renderRapotHtml(params: {
     [pL, pR] = nextSpreadNums();
     sheets.push(wrapSpread({ leftHtml: leftKelasHtml, rightHtml: rightKelasHtml, leftPageNum: pL, rightPageNum: pR, namaSingkat }));
 
-    if (kelasDef.id === 'lambatan' || kelasDef.id === 'cepatan') {
-      const cepatanAktif = santri.kelasData.cepatan?.aktif !== false;
-      const shouldShowQuranHere = kelasDef.id === 'cepatan' || (kelasDef.id === 'lambatan' && !cepatanAktif);
+    const cepatanAktif = santri.kelasData.cepatan?.aktif === true;
+    const shouldShowQuranHere =
+      kelasDef.id === 'cepatan' || (kelasDef.id === 'lambatan' && !cepatanAktif);
 
-      if (shouldShowQuranHere) {
-        const pct = Math.round((alquranFilled.size / alquranTotal) * 100);
-        const quranFullHtml = `
-          <div class="grid-page">
-            <h2 class="pane-heading center">${escapeHtml(kurikulum.alquran.judulLembar)}</h2>
-            ${renderNumberGrid(alquranTotal, alquranFilled, false)}
-            <div class="grid-caption">
-              <span>${escapeHtml(kurikulum.alquran.keterangan)}</span>
-              <span>Terisi: ${alquranFilled.size} / ${alquranTotal} halaman (${pct}%)</span>
-            </div>
+    if (shouldShowQuranHere) {
+      const pct = Math.round((alquranFilled.size / alquranTotal) * 100);
+      const quranFullHtml = `
+        <div class="grid-page">
+          <h2 class="pane-heading center">${escapeHtml(kurikulum.alquran.judulLembar)}</h2>
+          ${renderNumberGrid(alquranTotal, alquranFilled, false)}
+          <div class="grid-caption">
+            <span>${escapeHtml(kurikulum.alquran.keterangan)}</span>
+            <span>Terisi: ${alquranFilled.size} / ${alquranTotal} halaman (${pct}%)</span>
           </div>
-        `;
-        [pL, pR] = nextSpreadNums();
-        sheets.push(wrapSpread({ fullHtml: quranFullHtml, leftPageNum: pL, rightPageNum: pR, namaSingkat }));
-      }
+        </div>
+      `;
+      [pL, pR] = nextSpreadNums();
+      sheets.push(wrapSpread({ fullHtml: quranFullHtml, leftPageNum: pL, rightPageNum: pR, namaSingkat }));
+    }
 
-      const kitabKelompok = kurikulum.kitab.filter((k) => k.kelasId === kelasDef.id);
+    const kitabKelompok = kurikulum.kitab.filter((k) => k.kelasId === kelasDef.id);
+    if (kitabKelompok.length > 0) {
       const kitabPages = paginateKitabs(kitabKelompok);
 
       kitabPages.forEach((group, pageIdx) => {

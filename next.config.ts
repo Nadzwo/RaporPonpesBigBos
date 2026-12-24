@@ -10,6 +10,10 @@ const nextConfig: NextConfig = {
     '/api/pdf/[santriId]': [
       './node_modules/@sparticuz/chromium/**/*',
       './public/assets/**/*'
+    ],
+    '/api/pdf/batch': [
+      './node_modules/@sparticuz/chromium/**/*',
+      './public/assets/**/*'
     ]
   },
   images: {

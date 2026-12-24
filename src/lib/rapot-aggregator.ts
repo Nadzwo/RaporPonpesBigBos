@@ -1,5 +1,10 @@
 import { createClient } from '@/lib/supabase/server';
-import { computeEffectivePages, formatPageSet, getDefaultPreviousClassNilai } from '@/lib/range-parser';
+import {
+  computeEffectivePages,
+  formatPageSet,
+  getDefaultPreviousClassNilai,
+  isKelasIncludedInRapot
+} from '@/lib/range-parser';
 import { getBulanUpperFromDate } from '@/lib/wa-template';
 import type {
   KurikulumKelas,
@@ -166,7 +171,79 @@ export function buildKurikulumStructure(
   };
 }
 
-export async function aggregateSantriRapot(santriId: string): Promise<AggregatedRapotData | null> {
+function groupBySantriId<T extends { santri_id: string }>(rows: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = map.get(row.santri_id);
+    if (list) list.push(row);
+    else map.set(row.santri_id, [row]);
+  }
+  return map;
+}
+
+type RiwayatRow = {
+  santri_id: string;
+  kelas_id: string;
+  aktif: boolean;
+  tgl_masuk: string;
+  wali_pamong_id: string | null;
+  catatan_wali: string;
+};
+
+type NilaiRow = {
+  santri_id: string;
+  kelas_id: string;
+  materi_id: string;
+  nilai: string;
+};
+
+type MaknaRow = {
+  santri_id: string;
+  kitab_id: string;
+  manual_expr: string;
+  exclude_expr: string;
+};
+
+type AbsManualRow = {
+  santri_id: string;
+  kelas_id: string;
+  bulan: string;
+  alfa: number;
+  izin: number;
+  sakit: number;
+  sambang: number;
+};
+
+type AbsSesiJoined = {
+  santri_id: string;
+  status: string;
+  sesi_pengajian: {
+    id: string;
+    tanggal: string;
+    kelas_id: string | null;
+    kitab_id: string | null;
+    halaman_expr: string;
+    hitung_absensi_rapot: boolean;
+    jenis_kegiatan: { update_pantau_makna: boolean };
+  };
+};
+
+type NambalRow = {
+  santri_id: string;
+  kitab_id: string | null;
+  halaman_expr: string | null;
+  status: string;
+};
+
+export async function aggregateSantriRapotBatch(
+  santriIds: string[]
+): Promise<Map<string, AggregatedRapotData>> {
+  const uniqueIds = Array.from(
+    new Set(santriIds.map((id) => String(id || '').trim()).filter(Boolean))
+  );
+  const result = new Map<string, AggregatedRapotData>();
+  if (uniqueIds.length === 0) return result;
+
   const supabase = await createClient();
 
   const [
@@ -188,22 +265,22 @@ export async function aggregateSantriRapot(santriId: string): Promise<Aggregated
     supabase.from('kurikulum_kitab').select('*').order('urutan'),
     supabase.from('kurikulum_materi').select('*').order('urutan'),
     supabase.from('staff').select('*'),
-    supabase.from('santri').select('*').eq('id', santriId).single(),
-    supabase.from('santri_kelas_riwayat').select('*').eq('santri_id', santriId),
-    supabase.from('santri_nilai').select('*').eq('santri_id', santriId),
-    supabase.from('santri_pantau_makna').select('*').eq('santri_id', santriId),
-    supabase.from('absensi_bulanan_manual').select('*').eq('santri_id', santriId),
+    supabase.from('santri').select('*').in('id', uniqueIds),
+    supabase.from('santri_kelas_riwayat').select('*').in('santri_id', uniqueIds),
+    supabase.from('santri_nilai').select('*').in('santri_id', uniqueIds),
+    supabase.from('santri_pantau_makna').select('*').in('santri_id', uniqueIds),
+    supabase.from('absensi_bulanan_manual').select('*').in('santri_id', uniqueIds),
     supabase
       .from('absensi_sesi')
       .select(
-        'status, sesi_pengajian!inner(id, tanggal, kelas_id, kitab_id, halaman_expr, hitung_absensi_rapot, jenis_kegiatan!inner(update_pantau_makna))'
+        'santri_id, status, sesi_pengajian!inner(id, tanggal, kelas_id, kitab_id, halaman_expr, hitung_absensi_rapot, jenis_kegiatan!inner(update_pantau_makna))'
       )
-      .eq('santri_id', santriId),
-    supabase.from('tanggungan_nambal').select('*').eq('santri_id', santriId)
+      .in('santri_id', uniqueIds),
+    supabase.from('tanggungan_nambal').select('*').in('santri_id', uniqueIds)
   ]);
 
-  if (santriRes.error || !santriRes.data) {
-    return null;
+  if (santriRes.error || !santriRes.data || santriRes.data.length === 0) {
+    return result;
   }
 
   const settings = settingsRes.data as PonpesSettings;
@@ -211,216 +288,211 @@ export async function aggregateSantriRapot(santriId: string): Promise<Aggregated
   const kitabRows = (kitabRes.data || []) as KurikulumKitab[];
   const materiRows = (materiRes.data || []) as KurikulumMateri[];
   const staffRows = (staffRes.data || []) as StaffMember[];
-  const santri = santriRes.data as Santri;
 
   const staffMap = new Map<string, StaffMember>();
   staffRows.forEach((st) => staffMap.set(st.id, st));
 
   const kurikulum = buildKurikulumStructure(kelasRows, kitabRows, materiRows);
-
-  const mainWali = santri.wali_pamong_id ? staffMap.get(santri.wali_pamong_id) : undefined;
-  const waliDisplayName = mainWali?.nama_singkat || '';
-  const waliTtd = mainWali?.ttd_data_url || '';
-
-  // Collect attended ranges & monthly auto-attendance from sesi_pengajian
-  const attendedByKitab = new Map<string, string[]>();
-  const autoAbsensi = new Map<string, { alfa: number; izin: number; sakit: number; sambang: number }>();
-
-  type AbsSesiJoined = {
-    status: string;
-    sesi_pengajian: {
-      id: string;
-      tanggal: string;
-      kelas_id: string | null;
-      kitab_id: string | null;
-      halaman_expr: string;
-      hitung_absensi_rapot: boolean;
-      jenis_kegiatan: { update_pantau_makna: boolean };
-    };
-  };
-
-  for (const row of (absSesiRes.data || []) as unknown as AbsSesiJoined[]) {
-    const sesi = row.sesi_pengajian;
-    if (!sesi) continue;
-
-    // 1. Update Pantau Makna when present & activity updates makna
-    if (
-      row.status === 'hadir' &&
-      sesi.jenis_kegiatan?.update_pantau_makna &&
-      sesi.kitab_id &&
-      sesi.halaman_expr
-    ) {
-      const list = attendedByKitab.get(sesi.kitab_id) || [];
-      list.push(sesi.halaman_expr);
-      attendedByKitab.set(sesi.kitab_id, list);
-    }
-
-    // 2. Accumulate monthly report attendance (Pulang -> Sambang) per session
-    if (sesi.hitung_absensi_rapot && row.status !== 'hadir') {
-      const bulan = getBulanUpperFromDate(sesi.tanggal);
-      const targetKelas = sesi.kelas_id || santri.kelas_aktif_id;
-      const key = `${targetKelas}::${bulan}`;
-      const bucket = autoAbsensi.get(key) || { alfa: 0, izin: 0, sakit: 0, sambang: 0 };
-      if (row.status === 'alfa') bucket.alfa += 1;
-      else if (row.status === 'izin') bucket.izin += 1;
-      else if (row.status === 'sakit') bucket.sakit += 1;
-      else if (row.status === 'pulang') bucket.sambang += 1;
-      autoAbsensi.set(key, bucket);
-    }
-  }
-
-  // Collect completed & pending tanggungan nambal
-  const completedNambalByKitab = new Map<string, string[]>();
-  const pendingNambalCountByKitab = new Map<string, number>();
-  for (const n of nambalRes.data || []) {
-    if (n.status === 'selesai' && n.kitab_id && n.halaman_expr) {
-      const list = completedNambalByKitab.get(n.kitab_id) || [];
-      list.push(n.halaman_expr);
-      completedNambalByKitab.set(n.kitab_id, list);
-    } else if (n.status === 'belum' && n.kitab_id) {
-      pendingNambalCountByKitab.set(
-        n.kitab_id,
-        (pendingNambalCountByKitab.get(n.kitab_id) || 0) + 1
-      );
-    }
-  }
-
-  const manualMaknaMap = new Map<string, { manual_expr: string; exclude_expr: string }>();
-  for (const m of maknaRes.data || []) {
-    manualMaknaMap.set(m.kitab_id, {
-      manual_expr: m.manual_expr || '',
-      exclude_expr: m.exclude_expr || ''
-    });
-  }
-
-  const pantauMakna: Record<string, string> = {};
-  const kitabBreakdown: Record<string, EffectiveKitabSummary> = {};
-  for (const kb of kitabRows) {
-    const manual = manualMaknaMap.get(kb.id);
-    const attendedRanges = attendedByKitab.get(kb.id) || [];
-    const completedNambalRanges = completedNambalByKitab.get(kb.id) || [];
-    const eff = computeEffectivePages({
-      maxPages: kb.total_halaman,
-      manualExpr: manual?.manual_expr || '',
-      excludeExpr: manual?.exclude_expr || '',
-      attendedRanges,
-      completedNambalRanges
-    });
-    pantauMakna[kb.id] = eff.formatted || formatPageSet(eff.pages, kb.total_halaman);
-    kitabBreakdown[kb.id] = {
-      kitabId: kb.id,
-      totalHalaman: kb.total_halaman,
-      manualExpr: manual?.manual_expr || '',
-      excludeExpr: manual?.exclude_expr || '',
-      attendedRanges,
-      completedNambalRanges,
-      pendingNambalCount: pendingNambalCountByKitab.get(kb.id) || 0,
-      effectiveExpr: eff.formatted,
-      filledCount: eff.pages.size,
-      percent: eff.percent,
-      khatam: eff.khatam
-    };
-  }
-
-  // Assemble kelasData
-  const riwayatRows = (riwayatRes.data || []) as Array<{
-    kelas_id: string;
-    aktif: boolean;
-    tgl_masuk: string;
-    wali_pamong_id: string | null;
-    catatan_wali: string;
-  }>;
-  const riwayatMap = new Map<string, (typeof riwayatRows)[number]>();
-  for (const r of riwayatRows) riwayatMap.set(r.kelas_id, r);
-
-  const absManualMap = new Map<string, { alfa: number; izin: number; sakit: number; sambang: number }>();
-  for (const a of absManualRes.data || []) {
-    absManualMap.set(`${a.kelas_id}::${a.bulan.toUpperCase()}`, {
-      alfa: a.alfa || 0,
-      izin: a.izin || 0,
-      sakit: a.sakit || 0,
-      sambang: a.sambang || 0
-    });
-  }
-
-  const nilaiByKelas = new Map<string, Record<string, string>>();
-  for (const n of nilaiRes.data || []) {
-    const map = nilaiByKelas.get(n.kelas_id) || {};
-    map[n.materi_id] = n.nilai || '';
-    nilaiByKelas.set(n.kelas_id, map);
-  }
-
   const kelasOrder = kurikulum.kelas.map((item) => item.id);
-  const kelasData: AggregatedRapotData['santri']['kelasData'] = {};
-  for (const k of kurikulum.kelas) {
-    const riw = riwayatMap.get(k.id);
-    const kWali = riw?.wali_pamong_id ? staffMap.get(riw.wali_pamong_id) : mainWali;
-    const absensiObj: Record<string, { alfa: string; izin: string; sakit: string; sambang: string }> = {};
-    for (const bulan of k.bulanAbsensi) {
-      const key = `${k.id}::${bulan.toUpperCase()}`;
-      const man = absManualMap.get(key) || { alfa: 0, izin: 0, sakit: 0, sambang: 0 };
-      const aut = autoAbsensi.get(key) || { alfa: 0, izin: 0, sakit: 0, sambang: 0 };
-      const alfa = man.alfa + aut.alfa;
-      const izin = man.izin + aut.izin;
-      const sakit = man.sakit + aut.sakit;
-      const sambang = man.sambang + aut.sambang;
-      absensiObj[bulan] = {
-        alfa: alfa > 0 ? String(alfa) : '',
-        izin: izin > 0 ? String(izin) : '',
-        sakit: sakit > 0 ? String(sakit) : '',
-        sambang: sambang > 0 ? String(sambang) : ''
-      };
-    }
 
-    const resolvedNilai: Record<string, string> = { ...(nilaiByKelas.get(k.id) || {}) };
-    for (const sec of k.sections) {
-      for (const item of sec.items) {
-        if (!resolvedNilai[item.id] || !resolvedNilai[item.id].trim()) {
-          const defVal = getDefaultPreviousClassNilai({
-            kelasOrder,
-            activeKelasId: santri.kelas_aktif_id,
-            targetKelasId: k.id,
-            sectionTipe: sec.tipe,
-            kitabId: item.kitabId
-          });
-          if (defVal) resolvedNilai[item.id] = defVal;
-        }
+  const riwayatBySantri = groupBySantriId((riwayatRes.data || []) as RiwayatRow[]);
+  const nilaiBySantri = groupBySantriId((nilaiRes.data || []) as NilaiRow[]);
+  const maknaBySantri = groupBySantriId((maknaRes.data || []) as MaknaRow[]);
+  const absManualBySantri = groupBySantriId((absManualRes.data || []) as AbsManualRow[]);
+  const absSesiBySantri = groupBySantriId((absSesiRes.data || []) as unknown as AbsSesiJoined[]);
+  const nambalBySantri = groupBySantriId((nambalRes.data || []) as NambalRow[]);
+
+  for (const santri of santriRes.data as Santri[]) {
+    const mainWali = santri.wali_pamong_id ? staffMap.get(santri.wali_pamong_id) : undefined;
+    const waliDisplayName = mainWali?.nama_singkat || '';
+    const waliTtd = mainWali?.ttd_data_url || '';
+
+    const attendedByKitab = new Map<string, string[]>();
+    const autoAbsensi = new Map<string, { alfa: number; izin: number; sakit: number; sambang: number }>();
+
+    for (const row of absSesiBySantri.get(santri.id) || []) {
+      const sesi = row.sesi_pengajian;
+      if (!sesi) continue;
+
+      if (
+        row.status === 'hadir' &&
+        sesi.jenis_kegiatan?.update_pantau_makna &&
+        sesi.kitab_id &&
+        sesi.halaman_expr
+      ) {
+        const list = attendedByKitab.get(sesi.kitab_id) || [];
+        list.push(sesi.halaman_expr);
+        attendedByKitab.set(sesi.kitab_id, list);
+      }
+
+      if (sesi.hitung_absensi_rapot && row.status !== 'hadir') {
+        const bulan = getBulanUpperFromDate(sesi.tanggal);
+        const targetKelas = sesi.kelas_id || santri.kelas_aktif_id;
+        const key = `${targetKelas}::${bulan}`;
+        const bucket = autoAbsensi.get(key) || { alfa: 0, izin: 0, sakit: 0, sambang: 0 };
+        if (row.status === 'alfa') bucket.alfa += 1;
+        else if (row.status === 'izin') bucket.izin += 1;
+        else if (row.status === 'sakit') bucket.sakit += 1;
+        else if (row.status === 'pulang') bucket.sambang += 1;
+        autoAbsensi.set(key, bucket);
       }
     }
 
-    kelasData[k.id] = {
-      aktif: riw ? riw.aktif !== false : true,
-      tglMasuk: riw?.tgl_masuk || '',
-      waliPamong: kWali?.nama_singkat || waliDisplayName,
-      waliTtdDataUrl: kWali?.ttd_data_url || waliTtd,
-      catatanWali: riw?.catatan_wali || '',
-      nilai: resolvedNilai,
-      absensi: absensiObj
+    const completedNambalByKitab = new Map<string, string[]>();
+    const pendingNambalCountByKitab = new Map<string, number>();
+    for (const n of nambalBySantri.get(santri.id) || []) {
+      if (n.status === 'selesai' && n.kitab_id && n.halaman_expr) {
+        const list = completedNambalByKitab.get(n.kitab_id) || [];
+        list.push(n.halaman_expr);
+        completedNambalByKitab.set(n.kitab_id, list);
+      } else if (n.status === 'belum' && n.kitab_id) {
+        pendingNambalCountByKitab.set(
+          n.kitab_id,
+          (pendingNambalCountByKitab.get(n.kitab_id) || 0) + 1
+        );
+      }
+    }
+
+    const manualMaknaMap = new Map<string, { manual_expr: string; exclude_expr: string }>();
+    for (const m of maknaBySantri.get(santri.id) || []) {
+      manualMaknaMap.set(m.kitab_id, {
+        manual_expr: m.manual_expr || '',
+        exclude_expr: m.exclude_expr || ''
+      });
+    }
+
+    const pantauMakna: Record<string, string> = {};
+    const kitabBreakdown: Record<string, EffectiveKitabSummary> = {};
+    for (const kb of kitabRows) {
+      const manual = manualMaknaMap.get(kb.id);
+      const attendedRanges = attendedByKitab.get(kb.id) || [];
+      const completedNambalRanges = completedNambalByKitab.get(kb.id) || [];
+      const eff = computeEffectivePages({
+        maxPages: kb.total_halaman,
+        manualExpr: manual?.manual_expr || '',
+        excludeExpr: manual?.exclude_expr || '',
+        attendedRanges,
+        completedNambalRanges
+      });
+      pantauMakna[kb.id] = eff.formatted || formatPageSet(eff.pages, kb.total_halaman);
+      kitabBreakdown[kb.id] = {
+        kitabId: kb.id,
+        totalHalaman: kb.total_halaman,
+        manualExpr: manual?.manual_expr || '',
+        excludeExpr: manual?.exclude_expr || '',
+        attendedRanges,
+        completedNambalRanges,
+        pendingNambalCount: pendingNambalCountByKitab.get(kb.id) || 0,
+        effectiveExpr: eff.formatted,
+        filledCount: eff.pages.size,
+        percent: eff.percent,
+        khatam: eff.khatam
+      };
+    }
+
+    const riwayatMap = new Map<string, RiwayatRow>();
+    for (const r of riwayatBySantri.get(santri.id) || []) {
+      riwayatMap.set(r.kelas_id, r);
+    }
+
+    const absManualMap = new Map<string, { alfa: number; izin: number; sakit: number; sambang: number }>();
+    for (const a of absManualBySantri.get(santri.id) || []) {
+      absManualMap.set(`${a.kelas_id}::${a.bulan.toUpperCase()}`, {
+        alfa: a.alfa || 0,
+        izin: a.izin || 0,
+        sakit: a.sakit || 0,
+        sambang: a.sambang || 0
+      });
+    }
+
+    const nilaiByKelas = new Map<string, Record<string, string>>();
+    for (const n of nilaiBySantri.get(santri.id) || []) {
+      const map = nilaiByKelas.get(n.kelas_id) || {};
+      map[n.materi_id] = n.nilai || '';
+      nilaiByKelas.set(n.kelas_id, map);
+    }
+
+    const kelasData: AggregatedRapotData['santri']['kelasData'] = {};
+    for (const k of kurikulum.kelas) {
+      const riw = riwayatMap.get(k.id);
+      const kWali = riw?.wali_pamong_id ? staffMap.get(riw.wali_pamong_id) : mainWali;
+      const absensiObj: Record<string, { alfa: string; izin: string; sakit: string; sambang: string }> = {};
+      for (const bulan of k.bulanAbsensi) {
+        const key = `${k.id}::${bulan.toUpperCase()}`;
+        const man = absManualMap.get(key) || { alfa: 0, izin: 0, sakit: 0, sambang: 0 };
+        const aut = autoAbsensi.get(key) || { alfa: 0, izin: 0, sakit: 0, sambang: 0 };
+        const alfa = man.alfa + aut.alfa;
+        const izin = man.izin + aut.izin;
+        const sakit = man.sakit + aut.sakit;
+        const sambang = man.sambang + aut.sambang;
+        absensiObj[bulan] = {
+          alfa: alfa > 0 ? String(alfa) : '',
+          izin: izin > 0 ? String(izin) : '',
+          sakit: sakit > 0 ? String(sakit) : '',
+          sambang: sambang > 0 ? String(sambang) : ''
+        };
+      }
+
+      const resolvedNilai: Record<string, string> = { ...(nilaiByKelas.get(k.id) || {}) };
+      for (const sec of k.sections) {
+        for (const item of sec.items) {
+          if (!resolvedNilai[item.id] || !resolvedNilai[item.id].trim()) {
+            const defVal = getDefaultPreviousClassNilai({
+              kelasOrder,
+              activeKelasId: santri.kelas_aktif_id,
+              targetKelasId: k.id,
+              sectionTipe: sec.tipe,
+              kitabId: item.kitabId
+            });
+            if (defVal) resolvedNilai[item.id] = defVal;
+          }
+        }
+      }
+
+      const includedByLevel = isKelasIncludedInRapot(kelasOrder, santri.kelas_aktif_id, k.id);
+      const isAktif = includedByLevel && (riw ? riw.aktif !== false : true);
+
+      kelasData[k.id] = {
+        aktif: isAktif,
+        tglMasuk: riw?.tgl_masuk || '',
+        waliPamong: kWali?.nama_singkat || waliDisplayName,
+        waliTtdDataUrl: kWali?.ttd_data_url || waliTtd,
+        catatanWali: riw?.catatan_wali || '',
+        nilai: resolvedNilai,
+        absensi: absensiObj
+      };
+    }
+
+    const biodata: Record<string, string | undefined> = {
+      ...(santri.biodata || {}),
+      jenisKelamin: santri.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki',
+      tanggalMasuk: santri.tanggal_masuk || santri.biodata?.tanggalMasuk || ''
     };
+
+    result.set(santri.id, {
+      settings,
+      kurikulum,
+      santri: {
+        id: santri.id,
+        namaSantri: santri.nama_lengkap,
+        namaPanggilan: santri.nama_panggilan,
+        nis: santri.nis,
+        kelasAktif: santri.kelas_aktif_id,
+        waliPamong: waliDisplayName,
+        waliTtdDataUrl: waliTtd,
+        catatanKhusus: santri.catatan_khusus || '',
+        biodata,
+        kelasData,
+        pantauMakna
+      },
+      kitabBreakdown
+    });
   }
 
-  const biodata: Record<string, string | undefined> = {
-    ...(santri.biodata || {}),
-    jenisKelamin: santri.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki',
-    tanggalMasuk: santri.tanggal_masuk || santri.biodata?.tanggalMasuk || ''
-  };
+  return result;
+}
 
-  return {
-    settings,
-    kurikulum,
-    santri: {
-      id: santri.id,
-      namaSantri: santri.nama_lengkap,
-      namaPanggilan: santri.nama_panggilan,
-      nis: santri.nis,
-      kelasAktif: santri.kelas_aktif_id,
-      waliPamong: waliDisplayName,
-      waliTtdDataUrl: waliTtd,
-      catatanKhusus: santri.catatan_khusus || '',
-      biodata,
-      kelasData,
-      pantauMakna
-    },
-    kitabBreakdown
-  };
+export async function aggregateSantriRapot(santriId: string): Promise<AggregatedRapotData | null> {
+  const map = await aggregateSantriRapotBatch([santriId]);
+  return map.get(santriId) || null;
 }
