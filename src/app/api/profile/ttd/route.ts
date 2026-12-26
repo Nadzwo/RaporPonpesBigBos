@@ -10,8 +10,13 @@ export async function PUT(request: Request) {
   const ttdDataUrl = String(body.ttd_data_url || '');
   const noWa = body.no_wa !== undefined ? String(body.no_wa || '').trim() : staff.no_wa;
 
-  if (ttdDataUrl && !ttdDataUrl.startsWith('data:image/png;base64,') && !ttdDataUrl.startsWith('data:image/jpeg;base64,')) {
-    return NextResponse.json({ error: 'Format tanda tangan tidak valid.' }, { status: 400 });
+  if (
+    ttdDataUrl &&
+    !ttdDataUrl.startsWith('data:image/png;base64,') &&
+    !ttdDataUrl.startsWith('data:image/jpeg;base64,') &&
+    !ttdDataUrl.startsWith('data:image/webp;base64,')
+  ) {
+    return NextResponse.json({ error: 'Format tanda tangan tidak valid. Gunakan PNG, JPG, atau WebP.' }, { status: 400 });
   }
   if (ttdDataUrl.length > 500000) {
     return NextResponse.json({ error: 'Ukuran gambar tanda tangan terlalu besar.' }, { status: 400 });

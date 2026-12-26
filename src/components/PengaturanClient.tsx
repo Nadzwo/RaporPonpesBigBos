@@ -25,6 +25,84 @@ const ROLE_OPTIONS: Array<{ value: StaffRole; label: string }> = [
   { value: 'admin', label: 'Admin' }
 ];
 
+const MAX_TTD_DATA_URL_LENGTH = 460000;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Gagal membaca berkas gambar.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Berkas gambar tidak dapat diproses.'));
+    img.src = src;
+  });
+}
+
+function isAllowedTtdMime(dataUrl: string): boolean {
+  return (
+    dataUrl.startsWith('data:image/png;base64,') ||
+    dataUrl.startsWith('data:image/jpeg;base64,') ||
+    dataUrl.startsWith('data:image/webp;base64,')
+  );
+}
+
+async function fileToSignatureDataUrl(file: File): Promise<string> {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    throw new Error('Pilih berkas gambar PNG, JPG, atau WebP.');
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    throw new Error('Ukuran gambar maksimal 2 MB.');
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+  if (rawDataUrl.length <= MAX_TTD_DATA_URL_LENGTH && isAllowedTtdMime(rawDataUrl)) {
+    return rawDataUrl;
+  }
+
+  const img = await loadImage(rawDataUrl);
+  const maxWidth = 800;
+  const scale = img.naturalWidth > maxWidth ? maxWidth / img.naturalWidth : 1;
+  const targetWidth = Math.max(1, Math.round(img.naturalWidth * scale));
+  const targetHeight = Math.max(1, Math.round(img.naturalHeight * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Gagal memproses gambar tanda tangan.');
+  }
+
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+  const pngUrl = canvas.toDataURL('image/png');
+  if (pngUrl.length <= MAX_TTD_DATA_URL_LENGTH) {
+    return pngUrl;
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, targetWidth, targetHeight);
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+  const jpegUrl = canvas.toDataURL('image/jpeg', 0.85);
+  if (jpegUrl.length <= 480000) {
+    return jpegUrl;
+  }
+
+  throw new Error('Ukuran gambar tanda tangan masih terlalu besar setelah dikompresi. Gunakan gambar lain atau gambar langsung di kanvas.');
+}
+
 export function PengaturanClient({
   currentStaff,
   settings,
@@ -160,6 +238,9 @@ export function PengaturanClient({
       setSavedTtd(nextTtd);
       setConfirmClearTtd(false);
       clearCanvas();
+      if (json.data) {
+        setStaffRows((prev) => prev.map((r) => (r.id === currentStaff.id ? json.data : r)));
+      }
       notify(clearRemote ? 'Tanda tangan tersimpan telah dihapus.' : 'Profil & tanda tangan digital berhasil disimpan.');
       router.refresh();
     } catch {
@@ -178,6 +259,167 @@ export function PengaturanClient({
   const [addingStaff, setAddingStaff] = useState(false);
   const [busyStaffId, setBusyStaffId] = useState<string | null>(null);
   const [deletingStaff, setDeletingStaff] = useState<StaffMember | null>(null);
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [editStForm, setEditStForm] = useState<{
+    nama_singkat: string;
+    nama_lengkap: string;
+    email: string;
+    no_wa: string;
+    role: StaffRole;
+    aktif: boolean;
+    ttd_data_url: string;
+  }>({
+    nama_singkat: '',
+    nama_lengkap: '',
+    email: '',
+    no_wa: '',
+    role: 'guru',
+    aktif: true,
+    ttd_data_url: ''
+  });
+  const [editStError, setEditStError] = useState('');
+  const editTtdCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const editTtdDrawingRef = useRef(false);
+
+  useEffect(() => {
+    if (!editingStaff) return;
+    const canvas = editTtdCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.strokeStyle = '#18221d';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  }, [editingStaff]);
+
+  function openEditStaff(st: StaffMember) {
+    setEditStForm({
+      nama_singkat: st.nama_singkat || '',
+      nama_lengkap: st.nama_lengkap || '',
+      email: st.email || '',
+      no_wa: st.no_wa || '',
+      role: st.role,
+      aktif: Boolean(st.aktif),
+      ttd_data_url: st.ttd_data_url || ''
+    });
+    setEditStError('');
+    setEditingStaff(st);
+  }
+
+  function getEditTtdPoint(e: React.PointerEvent<HTMLCanvasElement>) {
+    const canvas = editTtdCanvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) * (canvas.width / rect.width),
+      y: (e.clientY - rect.top) * (canvas.height / rect.height)
+    };
+  }
+
+  function handleEditTtdPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    const canvas = editTtdCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    canvas.setPointerCapture(e.pointerId);
+    const p = getEditTtdPoint(e);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    editTtdDrawingRef.current = true;
+  }
+
+  function handleEditTtdPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!editTtdDrawingRef.current) return;
+    const ctx = editTtdCanvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    const p = getEditTtdPoint(e);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+
+  function handleEditTtdPointerUp() {
+    if (!editTtdDrawingRef.current) return;
+    editTtdDrawingRef.current = false;
+    const canvas = editTtdCanvasRef.current;
+    if (canvas) {
+      setEditStForm((prev) => ({ ...prev, ttd_data_url: canvas.toDataURL('image/png') }));
+    }
+  }
+
+  function clearEditTtdCanvas() {
+    const canvas = editTtdCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (canvas && ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  async function handleEditTtdUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await fileToSignatureDataUrl(file);
+      clearEditTtdCanvas();
+      setEditStForm((prev) => ({ ...prev, ttd_data_url: dataUrl }));
+      setEditStError('');
+      notify('Gambar tanda tangan siap disimpan. Klik Simpan Perubahan.');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Gagal memproses gambar tanda tangan.';
+      setEditStError(message);
+      notify(message, 'error');
+    }
+  }
+
+  async function handleSaveEditStaff(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingStaff) return;
+    const namaSingkat = editStForm.nama_singkat.trim();
+    if (!namaSingkat) {
+      setEditStError('Nama singkat wajib diisi.');
+      return;
+    }
+
+    setEditStError('');
+    setBusyStaffId(editingStaff.id);
+    try {
+      const res = await fetch('/api/staff', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingStaff.id,
+          nama_singkat: namaSingkat,
+          nama_lengkap: editStForm.nama_lengkap.trim() || namaSingkat,
+          email: editStForm.email.trim().toLowerCase() || null,
+          no_wa: editStForm.no_wa.trim(),
+          role: editStForm.role,
+          aktif: editStForm.aktif,
+          ttd_data_url: editStForm.ttd_data_url
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        const message = json.error || 'Gagal memperbarui profil anggota tim.';
+        setEditStError(message);
+        notify(message, 'error');
+        return;
+      }
+      setStaffRows((prev) => prev.map((r) => (r.id === editingStaff.id ? json.data : r)));
+      if (editingStaff.id === currentStaff.id) {
+        setMyWa(json.data.no_wa || '');
+        setSavedTtd(json.data.ttd_data_url || '');
+      }
+      setEditingStaff(null);
+      setEditStError('');
+      notify(`Profil ${json.data.nama_singkat} berhasil diperbarui.`);
+      router.refresh();
+    } catch {
+      const message = 'Gagal menghubungi server.';
+      setEditStError(message);
+      notify(message, 'error');
+    } finally {
+      setBusyStaffId(null);
+    }
+  }
 
   async function handleAddStaff(e: React.FormEvent) {
     e.preventDefault();
@@ -670,7 +912,7 @@ export function PengaturanClient({
             <div className="p-4 border-b border-[var(--border-soft)]">
               <h2 className="text-lg font-bold m-0">Daftar Tim &amp; Email Login Google ({staffRows.length})</h2>
               <p className="text-xs text-[var(--ink-muted)] m-0 mt-1">
-                Wali pamong baru otomatis masuk ke daftar ini saat pertama kali login dengan Google. Admin mengatur peran, menonaktifkan, atau menghapus akun di sini.
+                Wali pamong baru otomatis masuk ke daftar ini saat pertama kali login dengan Google. Admin dapat mengubah profil, peran, tanda tangan, menonaktifkan, atau menghapus akun di sini.
               </p>
             </div>
 
@@ -685,6 +927,9 @@ export function PengaturanClient({
                       <div>
                         <div className="font-bold text-sm text-[var(--ink)]">{st.nama_singkat}</div>
                         <div className="text-xs text-[var(--ink-muted)]">{st.nama_lengkap}</div>
+                        {st.no_wa ? (
+                          <div className="text-xs text-[var(--ink-muted)]">WA: {st.no_wa}</div>
+                        ) : null}
                       </div>
                       <div className="flex flex-wrap justify-end gap-1">
                         {st.aktif ? (
@@ -702,6 +947,7 @@ export function PengaturanClient({
                     <div>
                       <label className="field-label text-xs" htmlFor={`m-email-${st.id}`}>Email Google</label>
                       <input
+                        key={`m-email-${st.id}-${st.email || ''}`}
                         id={`m-email-${st.id}`}
                         type="email"
                         disabled={isBusy}
@@ -718,7 +964,7 @@ export function PengaturanClient({
                       <label className="field-label text-xs" htmlFor={`m-role-${st.id}`}>Peran</label>
                       <select
                         id={`m-role-${st.id}`}
-                        disabled={isBusy}
+                        disabled={isSelf || isBusy}
                         value={st.role}
                         onChange={(e) => void handleUpdateStaff(st, { role: e.target.value as StaffRole })}
                         className="field-select text-sm"
@@ -728,23 +974,34 @@ export function PengaturanClient({
                         ))}
                       </select>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-2">
                       <button
                         type="button"
-                        disabled={isSelf || isBusy}
-                        onClick={() => void handleUpdateStaff(st, { aktif: !st.aktif })}
-                        className={st.aktif ? 'btn-secondary text-sm' : 'btn-primary text-sm'}
+                        disabled={isBusy}
+                        onClick={() => openEditStaff(st)}
+                        aria-label={`Edit profil ${st.nama_singkat}`}
+                        className="btn-secondary text-sm w-full"
                       >
-                        {st.aktif ? 'Nonaktifkan' : 'Aktifkan'}
+                        Edit Profil
                       </button>
-                      <button
-                        type="button"
-                        disabled={isSelf || isBusy}
-                        onClick={() => setDeletingStaff(st)}
-                        className="btn-danger text-sm"
-                      >
-                        Hapus
-                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={isSelf || isBusy}
+                          onClick={() => void handleUpdateStaff(st, { aktif: !st.aktif })}
+                          className={st.aktif ? 'btn-secondary text-sm' : 'btn-primary text-sm'}
+                        >
+                          {st.aktif ? 'Nonaktifkan' : 'Aktifkan'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSelf || isBusy}
+                          onClick={() => setDeletingStaff(st)}
+                          className="btn-danger text-sm"
+                        >
+                          Hapus
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
@@ -773,9 +1030,13 @@ export function PengaturanClient({
                         <td>
                           <div className="font-bold">{st.nama_singkat}</div>
                           <div className="text-xs text-[var(--ink-muted)]">{st.nama_lengkap}</div>
+                          {st.no_wa ? (
+                            <div className="text-xs text-[var(--ink-muted)]">WA: {st.no_wa}</div>
+                          ) : null}
                         </td>
                         <td>
                           <input
+                            key={`d-email-${st.id}-${st.email || ''}`}
                             type="email"
                             disabled={isBusy}
                             defaultValue={st.email || ''}
@@ -791,7 +1052,7 @@ export function PengaturanClient({
                         <td>
                           <select
                             aria-label={`Peran untuk ${st.nama_singkat}`}
-                            disabled={isBusy}
+                            disabled={isSelf || isBusy}
                             value={st.role}
                             onChange={(e) => void handleUpdateStaff(st, { role: e.target.value as StaffRole })}
                             className="field-select text-xs"
@@ -816,7 +1077,16 @@ export function PengaturanClient({
                           )}
                         </td>
                         <td>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openEditStaff(st)}
+                              aria-label={`Edit profil ${st.nama_singkat}`}
+                              className="btn-secondary text-xs px-3"
+                            >
+                              Edit Profil
+                            </button>
                             <button
                               type="button"
                               disabled={isSelf || isBusy}
@@ -1194,6 +1464,210 @@ export function PengaturanClient({
             {savingTtd ? 'Menghapus...' : 'Ya, Hapus TTD'}
           </button>
         </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(editingStaff)}
+        onClose={() => {
+          if (!editingStaff || busyStaffId !== editingStaff.id) {
+            setEditingStaff(null);
+            setEditStError('');
+          }
+        }}
+        titleId="edit-staff-title"
+        title="Edit Profil Anggota Tim"
+        size="md"
+        busy={Boolean(editingStaff && busyStaffId === editingStaff.id)}
+      >
+        {editingStaff ? (
+          <form onSubmit={handleSaveEditStaff} className="space-y-4">
+            {editStError ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-[var(--danger-text)] bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-text)]"
+              >
+                {editStError}
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="edit-st-singkat" className="field-label">Nama Singkat</label>
+                <input
+                  id="edit-st-singkat"
+                  type="text"
+                  required
+                  value={editStForm.nama_singkat}
+                  onChange={(e) => setEditStForm({ ...editStForm, nama_singkat: e.target.value })}
+                  className="field-input"
+                  placeholder="Mis. Ust. Hasan"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-st-lengkap" className="field-label">Nama Lengkap (di Rapot PDF)</label>
+                <input
+                  id="edit-st-lengkap"
+                  type="text"
+                  value={editStForm.nama_lengkap}
+                  onChange={(e) => setEditStForm({ ...editStForm, nama_lengkap: e.target.value })}
+                  className="field-input"
+                  placeholder="Nama lengkap resmi"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-st-email" className="field-label">Email Google</label>
+                <input
+                  id="edit-st-email"
+                  type="email"
+                  value={editStForm.email}
+                  onChange={(e) => setEditStForm({ ...editStForm, email: e.target.value })}
+                  className="field-input"
+                  placeholder="email@gmail.com"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-st-wa" className="field-label">Nomor WhatsApp</label>
+                <input
+                  id="edit-st-wa"
+                  type="tel"
+                  value={editStForm.no_wa}
+                  onChange={(e) => setEditStForm({ ...editStForm, no_wa: e.target.value })}
+                  className="field-input"
+                  placeholder="08123456789"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-st-role" className="field-label">Peran</label>
+                <select
+                  id="edit-st-role"
+                  disabled={editingStaff.id === currentStaff.id}
+                  value={editStForm.role}
+                  onChange={(e) => setEditStForm({ ...editStForm, role: e.target.value as StaffRole })}
+                  className="field-select"
+                >
+                  {ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-end pb-2">
+                <label htmlFor="edit-st-aktif" className="flex items-center gap-2.5 text-sm font-medium text-[var(--ink)] cursor-pointer select-none min-h-[44px]">
+                  <input
+                    id="edit-st-aktif"
+                    type="checkbox"
+                    disabled={editingStaff.id === currentStaff.id}
+                    checked={editStForm.aktif}
+                    onChange={(e) => setEditStForm({ ...editStForm, aktif: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--green)]"
+                  />
+                  <span>Akun aktif (dapat login)</span>
+                </label>
+              </div>
+            </div>
+
+            {editingStaff.id === currentStaff.id ? (
+              <p className="text-xs text-[var(--ink-muted)] m-0">
+                Peran dan status aktif akun Admin Anda sendiri tidak dapat diubah di sini.
+              </p>
+            ) : null}
+
+            <div className="border border-[var(--border-soft)] rounded-xl p-3.5 bg-[var(--surface-subtle)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="field-label m-0">Tanda Tangan Digital (Rapot PDF)</span>
+                {editStForm.ttd_data_url ? (
+                  <span className="badge-status status-hadir">Tersimpan</span>
+                ) : (
+                  <span className="badge-status status-sakit">Belum ada</span>
+                )}
+              </div>
+
+              {editStForm.ttd_data_url ? (
+                <div className="bg-white border border-[var(--border-soft)] rounded-lg p-2 inline-block">
+                  <img
+                    src={editStForm.ttd_data_url}
+                    alt={`Pratinjau tanda tangan ${editStForm.nama_singkat || 'anggota tim'}`}
+                    width={220}
+                    height={80}
+                    className="max-h-20 w-auto object-contain block"
+                  />
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--ink-muted)] m-0">
+                  Belum ada tanda tangan tersimpan.
+                </p>
+              )}
+
+              <div>
+                <p className="text-xs text-[var(--ink-muted)] m-0 mb-1.5">
+                  Gambar tanda tangan langsung pada kotak di bawah, atau unggah gambar PNG/JPG/WebP.
+                </p>
+                <canvas
+                  ref={editTtdCanvasRef}
+                  width={440}
+                  height={130}
+                  aria-label="Kanvas gambar tanda tangan anggota tim"
+                  onPointerDown={handleEditTtdPointerDown}
+                  onPointerMove={handleEditTtdPointerMove}
+                  onPointerUp={handleEditTtdPointerUp}
+                  onPointerLeave={handleEditTtdPointerUp}
+                  className="w-full max-w-[440px] h-[130px] bg-white border border-[var(--border-soft)] rounded-lg touch-none cursor-crosshair block"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="btn-secondary text-xs px-3 cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--green)]">
+                  Unggah Gambar TTD
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="sr-only"
+                    onChange={(e) => void handleEditTtdUpload(e)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={clearEditTtdCanvas}
+                  className="btn-secondary text-xs px-3"
+                >
+                  Bersihkan Kanvas
+                </button>
+                {editStForm.ttd_data_url ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearEditTtdCanvas();
+                      setEditStForm((prev) => ({ ...prev, ttd_data_url: '' }));
+                    }}
+                    className="btn-danger text-xs px-3"
+                  >
+                    Hapus TTD
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-soft)]">
+              <button
+                type="button"
+                disabled={busyStaffId === editingStaff.id}
+                onClick={() => {
+                  setEditingStaff(null);
+                  setEditStError('');
+                }}
+                className="btn-secondary"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={busyStaffId === editingStaff.id}
+                className="btn-primary"
+              >
+                {busyStaffId === editingStaff.id ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </form>
+        ) : null}
       </ModalDialog>
 
       <ModalDialog
